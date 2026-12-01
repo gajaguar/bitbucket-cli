@@ -68,7 +68,7 @@ Every row is `done` as of `1.0.0`. The notation is:
 | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | ------- | ------ |
 | `repo.refs` list, `branches` and `tags` create, get, delete, list        | `bitbucket branch`, `tag`, `ref list`                                                                  | 0.4.0   | done   |
 | `repo.commits` get, list, list_from, list_by_post, merge_base            | `bitbucket commit get`, `list`                                                                         | 0.4.0   | done   |
-| `repo.commits` approve, unapprove, diff, patch, diffstat, file_conflicts | `bitbucket commit approve`, `diff`, ...                                                                | 0.4.0   | done   |
+| `repo.commits` approve, unapprove, diff, patch, diffstat, file_conflicts | `bitbucket commit approve`, `diff` (`--path`, `--context`), ...                                        | 0.4.0   | done   |
 | `repo.commits.comments(commit)` CRUD, `properties(commit)`               | `bitbucket commit comment`, `property`                                                                 | 0.4.0   | done   |
 | `repo.source` create_commit, list, list_path, read, file_history         | `bitbucket source ls`, `cat`, `history`, `commit`                                                      | 0.4.0   | done   |
 | `repo.commit_statuses` list, create, get, update                         | `bitbucket commit status`                                                                              | 0.4.0   | done   |
