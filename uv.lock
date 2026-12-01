@@ -132,7 +132,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "bitbucket-unofficial-sdk", specifier = ">=1.1.0,<2" },
+    { name = "bitbucket-unofficial-sdk", specifier = ">=1.4.0,<2" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "keyring", specifier = ">=25.0" },
     { name = "platformdirs", specifier = ">=4.0" },
@@ -158,15 +158,15 @@ dev = [
 
 [[package]]
 name = "bitbucket-unofficial-sdk"
-version = "1.1.0"
+version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/77/b8/7cc71b5295dc56b167eefda957f1495c10243d1d5e688d4db8ff03db01d0/bitbucket_unofficial_sdk-1.1.0.tar.gz", hash = "sha256:cf4cdb4250fc0fcee141cbe65df790250c95316659bc4b14e1e3e7527040dd55", size = 255786, upload-time = "2026-11-18T00:41:32.491Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/91/c7/5f1195139238406a151c24881c6fea1aa5aa78d0ec1943aaa0b73ecc3b0a/bitbucket_unofficial_sdk-1.4.0.tar.gz", hash = "sha256:fcb67b4866777f7a8e5eb05b04596c646bc9082a50f312e031d1e692009d6c4d", size = 260687, upload-time = "2026-11-30T23:40:24.018Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/14/18/3b40511eefd0e44d288462fbbdd1f3ae051fef2d1611551392f19e9d1936/bitbucket_unofficial_sdk-1.1.0-py3-none-any.whl", hash = "sha256:20e65f6f960dcd1e1c00a13b0a9d50a66f21f05a1c0bc06ca6ff924e18a37f7e", size = 135669, upload-time = "2026-11-18T00:41:30.813Z" },
+    { url = "https://files.pythonhosted.org/packages/c0/d6/6f94fe3f5db739cd2d3bb643c4e39786d227949eed9416e16b0e998b40dd/bitbucket_unofficial_sdk-1.4.0-py3-none-any.whl", hash = "sha256:a3d0688f58a79af96b2b4a3dc97a5ea56ffec2771f3f1a76e50d65aff4d095e5", size = 136908, upload-time = "2026-11-30T23:40:22.449Z" },
 ]
 
 [[package]]
