@@ -25,6 +25,8 @@ out under this directory.
 
 * [Roadmap](roadmap.md) - the releases from 0.1.0 to 1.0.0 and what 1.0.0
   freezes.
+* [TUI roadmap](tui-roadmap.md) - the product definition of `bitbucket tui`
+  and the phases that deliver it.
 * [SDK coverage](coverage.md) - each SDK capability, its command, release and
   status.
 
