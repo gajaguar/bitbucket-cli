@@ -103,7 +103,7 @@ wheels = [
 
 [[package]]
 name = "bitbucket-unofficial-cli"
-version = "1.2.0"
+version = "1.2.1"
 source = { editable = "." }
 dependencies = [
     { name = "bitbucket-unofficial-sdk" },
