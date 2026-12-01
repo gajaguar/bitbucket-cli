@@ -1,0 +1,108 @@
+---
+type: playbook
+title: TUI roadmap
+description: The product definition of bitbucket tui and the phases that deliver it.
+tags: [roadmap, tui]
+status: stable
+---
+
+# TUI roadmap
+
+`bitbucket tui` is a terminal interface for the daily pull request and
+pipeline flow. It replaces two pages of the Bitbucket web UI: the workspace
+overview and the pipelines page. It is built with
+[Textual](https://textual.textualize.io/) and ships as the optional extra
+`tui`, so the plain CLI installs nothing new.
+
+## Product
+
+The first user works in one workspace with dozens of repositories and already
+uses a terminal Git client and a terminal editor. The TUI covers what those
+tools do not.
+
+| Capability       | What it does                                                                                                         |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Workspace inbox  | Lists the open pull requests of every repository: the ones that wait for my review and my own, with their state      |
+| Inbox filters    | Needs my review, successful builds, all tasks resolved, exclude drafts                                               |
+| Review actions   | Approve, request changes and merge. Merge waits for the result                                                       |
+| Failed builds    | From a pull request: its pipelines, their steps and the log of a step                                                |
+| Comment threads  | A list of threads with author, text and the `file:line` each one points to                                           |
+| Tasks            | Create, edit, resolve, reopen and delete the tasks of a pull request                                                 |
+| Custom pipelines | Pick a repository, a branch and a custom pipeline, fill its variables, confirm, run it and watch the run             |
+
+Out of scope for now: a diff viewer, opening a comment's `file:line` in an
+editor, and a list of pipeline runs that does not start from a pull request.
+
+## Decisions
+
+- **Scope.** The inbox covers the whole workspace. Everything else works on
+  one repository at a time.
+- **Comment threads.** A thread starts collapsed. It can be expanded only when
+  it has replies. The user can create a thread, reply, resolve and reopen any
+  thread, and edit or delete only their own comments.
+- **Custom pipelines.** The flow is the one of the web UI: repository, branch,
+  pipeline, variables, run. The start is a repository picker, not a pull
+  request, because a deployment from the main branch has no pull request.
+- **Confirmation.** The user types the pipeline's name to run it.
+- **Refresh.** The inbox refreshes by itself every hour and on a key. The
+  interval is a setting, and each of the two can be turned off.
+- **Keys.** Vim style: `j` and `k` move, `/` filters, `?` shows the keys.
+- **Scopes.** When the token lacks the scope an action needs, the message names
+  the action and the scope.
+
+## How the inbox gets its data
+
+Bitbucket's public API has no query for "pull requests where I am a
+reviewer" across a workspace. `GET /workspaces/{workspace}/pullrequests/{user}`
+returns only the pull requests the user wrote.
+
+| Path                                                               | Requests per refresh | Time measured            |
+| ------------------------------------------------------------------ | -------------------- | ------------------------ |
+| `GET /internal/workspaces/{workspace}/pullrequests?q=...`          | 1                    | under 1 s                |
+| `GET /repositories/{workspace}/{repo}/pullrequests?q=...` per repo | 1 per repository     | 28 s for 63 repositories |
+
+Both returned the same pull requests in a read-only test on 2026-12-01. The
+internal endpoint is not in Bitbucket's specification and can change without
+notice. The TUI uses it first and falls back to the per-repository path, with a
+notice, when it fails. The base rate limit is 1,000 requests per hour, so the
+fallback allows about 16 refreshes per hour in a workspace of that size.
+
+What the internal endpoint supports:
+
+- `q` filters on `state`, `reviewers.uuid`, `author.uuid`, `draft` and
+  `task_count`. It rejects `participants.approved`, so "not approved by me yet"
+  is filtered in the TUI from the `participants` it returns.
+- It ignores the `state` query parameter; the state goes in `q`.
+- `source` and `destination` are empty unless `fields` asks for them.
+- An item has no build status. That is one more request per pull request:
+  `GET /repositories/{workspace}/{repo}/pullrequests/{id}/statuses`.
+
+## Phases
+
+Each phase is one minor release, as
+[Versioning](conventions/versioning.md) defines.
+
+| Phase | Delivers                                                                                                            |
+| ----- | ------------------------------------------------------------------------------------------------------------------- |
+| 1     | `bitbucket tui`, the `tui` extra, the inbox with its filters and refresh, the settings, the scope messages          |
+| 2     | Pull request detail: approve, request changes, merge, and the pipelines, steps and logs of the pull request         |
+| 3     | Comment threads and tasks                                                                                           |
+| 4     | Custom pipelines: repository picker, branch, pipeline, variables, typed confirmation, and the view of the run       |
+
+## Constraints
+
+- **Bitbucket is reached through the SDK only**, as [Layering](architecture/layering.md)
+  requires. The internal endpoint is not in `bitbucket-unofficial-sdk`, so
+  phase 1 needs a decision first: add it to the SDK, or record an exception
+  in the layering rule.
+- **The client stays synchronous.** The TUI calls the synchronous client from
+  Textual worker threads. The OAuth token provider renews a token with a
+  blocking call, and the SDK rejects a provider that returns a coroutine.
+- **Retries.** The TUI limits how long the SDK waits on `Retry-After` and
+  shows the wait instead of freezing.
+- **Custom pipelines come from the repository.** The list and the variables
+  are read from `bitbucket-pipelines.yml` at the chosen branch. The file can
+  use YAML anchors, so it needs a YAML parser.
+- **A scope message needs the scope.** Phase 1 checks whether a Bitbucket 403
+  response names the missing scope; if it does not, the TUI keeps a table of
+  the scope each action needs.

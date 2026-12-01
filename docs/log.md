@@ -1,5 +1,10 @@
 # Directory Update Log
 
+## 2026-12-01
+
+* **Addition**: [`tui-roadmap.md`](tui-roadmap.md), the product definition of
+  `bitbucket tui` and its four phases.
+
 ## 2026-11-17
 
 * **Change**: [`coverage.md`](coverage.md) adds the `1.2.0` pull-request row:
