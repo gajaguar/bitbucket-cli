@@ -51,7 +51,7 @@ _SDK_EXIT_CODES: Final[tuple[tuple[type[BitbucketError], ExitCode], ...]] = (
 
 _SDK_HINTS: Final[dict[ExitCode, str]] = {
     ExitCode.AUTHENTICATION: "Run `bitbucket auth login` to store a valid credential.",
-    ExitCode.RATE_LIMITED: "Bitbucket rate limit reached after retries; try again shortly.",
+    ExitCode.RATE_LIMITED: "Bitbucket rate limit reached; try again shortly.",
 }
 
 
