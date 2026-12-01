@@ -94,6 +94,18 @@ def test_commit_list_uses_get_for_one_filter_and_post_for_several(
 
 
 @respx.mock
+def test_commit_diff_filters(cli: Typer, runner: CliRunner, environ: dict[str, str]) -> None:
+    # Arrange
+    route = respx.get(f"{BASE}/diff/abc").mock(return_value=httpx.Response(200, text="diff"))
+    # Act
+    options = ("--path", "a b.txt", "--path", "c", "--context", "0")
+    result = run(cli, runner, environ, "commit", "diff", "abc", *options, *REPO)
+    # Assert
+    assert result.exit_code == ExitCode.OK
+    assert route.calls.last.request.url.query == b"path=a+b.txt&path=c&context=0"
+
+
+@respx.mock
 def test_commit_read_commands(cli: Typer, runner: CliRunner, environ: dict[str, str]) -> None:
     # Arrange
     respx.get(f"{BASE}/commit/abc").mock(return_value=httpx.Response(200, json=COMMIT))

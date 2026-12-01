@@ -95,7 +95,9 @@ the `bitbucket-pipelines` skill.
    `delete`.
 5. If a repository, branch or other resource is not found (exit code 6), list
    the candidates and ask the user which one they meant.
-6. On any other non-zero exit, follow [exit-codes.md](references/exit-codes.md).
+6. To read one file of a large commit diff, use `commit diff SPEC --path FILE`
+   (repeatable) and `--context N` for the lines around each change.
+7. On any other non-zero exit, follow [exit-codes.md](references/exit-codes.md).
 
 Only the commands in `bitbucket --help` exist; the SDK capabilities behind
 them are listed in the project's `docs/coverage.md`.

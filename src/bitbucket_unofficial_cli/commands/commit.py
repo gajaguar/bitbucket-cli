@@ -145,9 +145,17 @@ def unapprove(ctx: typer.Context, commit: Hash, repo: Repo) -> None:
 
 @APP.command(help="Print the diff of a commit or range.")
 @handle_errors
-def diff(ctx: typer.Context, spec: Spec, repo: Repo) -> None:
+def diff(
+    ctx: typer.Context,
+    spec: Spec,
+    repo: Repo,
+    path: Annotated[list[str] | None, typer.Option("--path", help="Only this file; repeatable.")] = None,
+    context: Annotated[
+        int | None, typer.Option("--context", min=0, help="Lines of context around each change.")
+    ] = None,
+) -> None:
     app_context = get_app_context(ctx)
-    app_context.write(app_context.repository(repo).commits.diff(spec))
+    app_context.write(app_context.repository(repo).commits.diff(spec, path=path, context=context))
 
 
 @APP.command(help="Print the patch of a commit or range.")
