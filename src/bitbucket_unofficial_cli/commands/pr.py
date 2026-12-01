@@ -4,6 +4,7 @@ from typing import Annotated
 from typing import Final
 
 import typer
+from bitbucket.errors import BitbucketError
 from bitbucket.models.merge import MergeParameters
 from bitbucket.models.pull_request import PullRequestCreate
 from bitbucket.models.pull_request import PullRequestUpdate
@@ -24,6 +25,8 @@ from bitbucket_unofficial_cli.output.columns import PULL_REQUESTS
 from bitbucket_unofficial_cli.output.renderer import many
 from bitbucket_unofficial_cli.output.renderer import single
 from bitbucket_unofficial_cli.runtime.context import get_app_context
+from bitbucket_unofficial_cli.runtime.errors import CliError
+from bitbucket_unofficial_cli.runtime.errors import describe
 from bitbucket_unofficial_cli.runtime.errors import handle_errors
 from bitbucket_unofficial_cli.runtime.params import FromFile
 from bitbucket_unofficial_cli.runtime.params import PagingOptions
@@ -274,11 +277,25 @@ def merge(ctx: typer.Context, options: _MergeOptions) -> None:
         merge_strategy=options.strategy.value if options.strategy else None,
         close_source_branch=options.close_source_branch,
     )
+    hint = f"Run `bitbucket pr get {options.pr_id}` to see whether it merged."
     if options.wait:
-        status = requests.merge_and_wait(options.pr_id, payload, timeout=options.timeout)
+        try:
+            status = requests.merge_and_wait(options.pr_id, payload, timeout=options.timeout)
+        except BitbucketError as error:
+            # Only the SDK's plain error means "no pull request and no task ID"; subclasses keep their mapping.
+            if type(error) is BitbucketError:
+                raise CliError(describe(error), hint=hint) from error
+            raise
         app_context.render(single(status, MERGE_STATUS, id_key="task_status"))
+        return
+    task = requests.merge(options.pr_id, payload)
+    if task.pull_request is not None:
+        app_context.render(single(task.pull_request, PULL_REQUEST, id_key="id"))
+    elif task.task_id is not None:
+        app_context.render(single(task, MERGE_TASK, id_key="task_id"))
     else:
-        app_context.render(single(requests.merge(options.pr_id, payload), MERGE_TASK, id_key="task_id"))
+        message = "The merge response had no pull request and no task ID."
+        raise CliError(message, hint=hint)
 
 
 @APP.command(name="merge-status", help="Show the state of an asynchronous merge.")

@@ -75,7 +75,9 @@ skill; for builds, the `bitbucket-pipelines` skill.
    report any problem, and MUST ask the user with `AskUserQuestion` to
    confirm the merge and its strategy. The same goes for `pr decline` and for
    any `delete`, which takes `--yes` only after the user agreed. `--wait`
-   makes `pr merge` wait for the merge to finish.
+   makes `pr merge` wait for the merge to finish. Without it, `pr merge` prints
+   the pull request when Bitbucket merged it at once, otherwise a task ID for
+   `pr merge-status`.
 7. If a repository or pull request is not found (exit code 6), run
    `bitbucket -o json repo list` or `pr list` and ask which one the user meant.
 8. On any other non-zero exit, follow [exit-codes.md](references/exit-codes.md).

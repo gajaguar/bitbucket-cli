@@ -166,6 +166,46 @@ def test_pr_merge_returns_the_task(cli: Typer, runner: CliRunner, environ: dict[
 
 
 @respx.mock
+def test_pr_merge_shows_the_pull_request_after_a_200(cli: Typer, runner: CliRunner, environ: dict[str, str]) -> None:
+    # Arrange
+    respx.post(f"{PRS}/7/merge").mock(return_value=httpx.Response(200, json=PR))
+    # Act
+    result = run(cli, runner, environ, "pr", "merge", "7", *REPO)
+    # Assert
+    assert json.loads(result.stdout)["id"] == 7
+    assert "task_id" not in json.loads(result.stdout)
+
+
+@respx.mock
+def test_pr_merge_reads_the_task_id_from_the_location_header(
+    cli: Typer, runner: CliRunner, environ: dict[str, str]
+) -> None:
+    # Arrange
+    respx.post(f"{PRS}/7/merge").mock(
+        return_value=httpx.Response(202, headers={"Location": f"{PRS}/7/merge/task-status/t2"})
+    )
+    # Act
+    result = run(cli, runner, environ, "pr", "merge", "7", *REPO)
+    # Assert
+    assert json.loads(result.stdout)["task_id"] == "t2"
+
+
+@respx.mock
+def test_pr_merge_without_pull_request_or_task_id_hints_at_pr_get(
+    cli: Typer, runner: CliRunner, environ: dict[str, str]
+) -> None:
+    # Arrange
+    respx.post(f"{PRS}/7/merge").mock(return_value=httpx.Response(202))
+    # Act
+    plain = run(cli, runner, environ, "pr", "merge", "7", *REPO)
+    waited = run(cli, runner, environ, "pr", "merge", "7", *REPO, "--wait")
+    # Assert
+    assert [plain.exit_code, waited.exit_code] == [ExitCode.FAILURE] * 2
+    assert "pr get 7" in plain.output
+    assert "pr get 7" in waited.output
+
+
+@respx.mock
 def test_pr_merge_waits_for_the_task(cli: Typer, runner: CliRunner, environ: dict[str, str]) -> None:
     # Arrange
     respx.post(f"{PRS}/7/merge").mock(return_value=httpx.Response(202, json={"task_id": "t1"}))
