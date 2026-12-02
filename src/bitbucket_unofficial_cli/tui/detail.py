@@ -30,14 +30,32 @@ from bitbucket_unofficial_cli.services.pr_review import pull_request_pipelines
 from bitbucket_unofficial_cli.services.pr_review import review
 from bitbucket_unofficial_cli.services.pr_review import step_cells
 from bitbucket_unofficial_cli.services.pr_review import step_log
+from bitbucket_unofficial_cli.services.pr_threads import add_comment
+from bitbucket_unofficial_cli.services.pr_threads import add_task
+from bitbucket_unofficial_cli.services.pr_threads import comment_cells
+from bitbucket_unofficial_cli.services.pr_threads import delete_comment
+from bitbucket_unofficial_cli.services.pr_threads import delete_task
+from bitbucket_unofficial_cli.services.pr_threads import edit_comment
+from bitbucket_unofficial_cli.services.pr_threads import edit_task
+from bitbucket_unofficial_cli.services.pr_threads import is_mine
+from bitbucket_unofficial_cli.services.pr_threads import load_tasks
+from bitbucket_unofficial_cli.services.pr_threads import load_threads
+from bitbucket_unofficial_cli.services.pr_threads import reopen_thread
+from bitbucket_unofficial_cli.services.pr_threads import resolve_thread
+from bitbucket_unofficial_cli.services.pr_threads import set_task_state
+from bitbucket_unofficial_cli.services.pr_threads import task_cells
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from bitbucket.models.comment import PullRequestComment
+    from bitbucket.models.task import Task
+    from bitbucket.models.task import TaskState
     from bitbucket.repository import RepositoryClient
     from textual.app import ComposeResult
 
     from bitbucket_unofficial_cli.services.pr_review import PullRequestDetail
+    from bitbucket_unofficial_cli.services.pr_threads import Thread
 
 
 def detail_text(detail: PullRequestDetail) -> str:
@@ -107,13 +125,16 @@ class PullRequestScreen(BitbucketScreen):
         Binding("c", "review('request changes')", "Request changes"),
         Binding("x", "review('withdraw the change request')", "Withdraw request"),
         Binding("m", "merge", "Merge"),
+        Binding("t", "threads", "Threads"),
+        Binding("T", "tasks", "Tasks"),
         Binding("r", "reload", "Reload"),
     ]
 
-    def __init__(self, repository: RepositoryClient, pr_id: int) -> None:
+    def __init__(self, repository: RepositoryClient, pr_id: int, account: Callable[[], str]) -> None:
         super().__init__()
         self.repository = repository
         self.pr_id = pr_id
+        self.account = account
 
     @override
     def compose(self) -> ComposeResult:
@@ -160,6 +181,12 @@ class PullRequestScreen(BitbucketScreen):
             self.fetch(lambda: merge(self.repository, self.pr_id, *choice), self.done)
 
         self.app.push_screen(MergeScreen(), merge_with)
+
+    def action_threads(self) -> None:
+        self.app.push_screen(ThreadsScreen(self.repository, self.pr_id, self.account))
+
+    def action_tasks(self) -> None:
+        self.app.push_screen(TasksScreen(self.repository, self.pr_id))
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         event.stop()
@@ -220,4 +247,284 @@ class LogScreen(BitbucketScreen):
         self.fetch(lambda: step_log(self.repository, self.pipeline, self.step), self.query_one(Log).write)
 
 
-__all__ = ["BitbucketScreen", "LogScreen", "MergeScreen", "PullRequestScreen", "StepsScreen", "detail_text"]
+class TextScreen(ModalScreen[str | None]):
+    BINDINGS: ClassVar = [Binding("escape", "cancel", "Cancel")]
+
+    def __init__(self, placeholder: str, value: str = "") -> None:
+        super().__init__()
+        self.placeholder = placeholder
+        self.value = value
+
+    @override
+    def compose(self) -> ComposeResult:
+        yield Input(value=self.value, placeholder=self.placeholder)
+
+    def on_mount(self) -> None:
+        self.query_one(Input).focus()
+
+    # Stopped so the inbox's filter handlers under this modal never see the text being typed.
+    @staticmethod
+    def on_input_changed(event: Input.Changed) -> None:
+        event.stop()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        self.dismiss(event.value.strip() or None)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
+class EditorScreen(BitbucketScreen):
+    COLUMNS: ClassVar[tuple[str, ...]] = ()
+
+    def __init__(self, repository: RepositoryClient, pr_id: int) -> None:
+        super().__init__()
+        self.repository = repository
+        self.pr_id = pr_id
+
+    @override
+    def compose(self) -> ComposeResult:
+        yield Header()
+        yield DataTable(cursor_type="row")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        self.query_one(DataTable).add_columns(*self.COLUMNS)
+        self.query_one(DataTable).focus()
+        self.action_reload()
+
+    def action_reload(self) -> None:
+        raise NotImplementedError
+
+    def selected(self) -> str | None:
+        table = self.query_one(DataTable)
+        if not table.row_count:
+            return None
+        return table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        event.stop()
+        self.refresh_bindings()
+
+    def act(self, call: Callable[[], None], message: str) -> None:
+        def done(_: None) -> None:
+            self.notify(message)
+            self.action_reload()
+
+        self.fetch(call, done)
+
+    def ask(self, placeholder: str, then: Callable[[str], None], value: str = "") -> None:
+        def answered(text: str | None) -> None:
+            if text:
+                then(text)
+
+        self.app.push_screen(TextScreen(placeholder, value), answered)
+
+    def confirm_delete(self, then: Callable[[], None]) -> None:
+        def answered(text: str) -> None:
+            if text == "delete":
+                then()
+
+        self.ask("Type delete and press Enter to delete it", answered)
+
+
+class ThreadsScreen(EditorScreen):
+    COLUMNS: ClassVar = ("", "Author", "Where", "Comment", "State")
+    BINDINGS: ClassVar = [
+        Binding("n", "new", "New thread"),
+        Binding("r", "reply", "Reply"),
+        Binding("s", "resolve", "Resolve"),
+        Binding("u", "reopen", "Reopen"),
+        Binding("e", "edit", "Edit mine"),
+        Binding("d", "delete", "Delete mine"),
+    ]
+
+    def __init__(self, repository: RepositoryClient, pr_id: int, account: Callable[[], str]) -> None:
+        super().__init__(repository, pr_id)
+        self.account = account
+        self.me = ""
+        self.threads: list[Thread] = []
+        self.thread_of: dict[str, Thread] = {}
+        self.expanded: set[str] = set()
+
+    @override
+    def on_mount(self) -> None:
+        self.sub_title = f"Threads of pull request {self.pr_id}; Enter expands"
+        super().on_mount()
+
+    @override
+    def action_reload(self) -> None:
+        def call() -> list[Thread]:
+            self.me = self.me or self.account()
+            return load_threads(self.repository, self.pr_id)
+
+        self.fetch(call, self.show_threads)
+
+    def show_threads(self, threads: list[Thread]) -> None:
+        self.threads = threads
+        self.thread_of = {str(c.id): t for t in threads for c in [t.root, *t.replies]}
+        self.show_rows()
+
+    def show_rows(self) -> None:
+        table = self.query_one(DataTable)
+        row = table.cursor_row
+        table.clear()
+        for thread in self.threads:
+            key = str(thread.root.id)
+            marker = f"{'▾' if key in self.expanded else '▸'} {len(thread.replies)}" if thread.replies else ""
+            table.add_row(*comment_cells(thread.root, marker=marker), key=key)
+            if key in self.expanded:
+                for reply in thread.replies:
+                    table.add_row(*comment_cells(reply, marker="  ↳"), key=str(reply.id))
+        table.move_cursor(row=row)
+        self.refresh_bindings()
+
+    def current(self) -> PullRequestComment | None:
+        key = self.selected()
+        thread = self.thread_of.get(key or "")
+        if thread is None:
+            return None
+        return next(c for c in [thread.root, *thread.replies] if str(c.id) == key)
+
+    @override
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        del parameters
+        # Edit and delete are offered only on the user's own comments.
+        if action in {"edit", "delete"}:
+            comment = self.current()
+            return comment is not None and is_mine(comment, self.me)
+        return True
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        event.stop()
+        key = str(event.row_key.value)
+        thread = self.thread_of.get(key)
+        # Only a thread with replies expands.
+        if thread is None or not thread.replies or key != str(thread.root.id):
+            return
+        self.expanded ^= {key}
+        self.show_rows()
+
+    def action_new(self) -> None:
+        self.ask(
+            "New thread; Enter posts it",
+            lambda text: self.act(lambda: add_comment(self.repository, self.pr_id, text), "Thread added."),
+        )
+
+    def action_reply(self) -> None:
+        if (comment := self.current()) is None or comment.id is None:
+            return
+        parent = int(comment.id)
+        self.ask(
+            "Reply; Enter posts it",
+            lambda text: self.act(lambda: add_comment(self.repository, self.pr_id, text, parent), "Reply added."),
+        )
+
+    def thread_root(self) -> int | None:
+        thread = self.thread_of.get(self.selected() or "")
+        return None if thread is None or thread.root.id is None else int(thread.root.id)
+
+    def action_resolve(self) -> None:
+        if (root := self.thread_root()) is not None:
+            self.act(lambda: resolve_thread(self.repository, self.pr_id, root), "Thread resolved.")
+
+    def action_reopen(self) -> None:
+        if (root := self.thread_root()) is not None:
+            self.act(lambda: reopen_thread(self.repository, self.pr_id, root), "Thread reopened.")
+
+    def action_edit(self) -> None:
+        if (comment := self.current()) is None or comment.id is None:
+            return
+        comment_id = int(comment.id)
+        self.ask(
+            "Edit; Enter saves",
+            lambda text: self.act(lambda: edit_comment(self.repository, self.pr_id, comment_id, text), "Saved."),
+            (comment.content.raw if comment.content else None) or "",
+        )
+
+    def action_delete(self) -> None:
+        if (comment := self.current()) is None or comment.id is None:
+            return
+        comment_id = int(comment.id)
+        self.confirm_delete(
+            lambda: self.act(lambda: delete_comment(self.repository, self.pr_id, comment_id), "Comment deleted.")
+        )
+
+
+class TasksScreen(EditorScreen):
+    COLUMNS: ClassVar = ("State", "Task", "Creator")
+    BINDINGS: ClassVar = [
+        Binding("n", "new", "New task"),
+        Binding("e", "edit", "Edit"),
+        Binding("s", "state('RESOLVED')", "Resolve"),
+        Binding("u", "state('UNRESOLVED')", "Reopen"),
+        Binding("d", "delete", "Delete"),
+    ]
+
+    def __init__(self, repository: RepositoryClient, pr_id: int) -> None:
+        super().__init__(repository, pr_id)
+        self.tasks: dict[str, Task] = {}
+
+    @override
+    def on_mount(self) -> None:
+        self.sub_title = f"Tasks of pull request {self.pr_id}"
+        super().on_mount()
+
+    @override
+    def action_reload(self) -> None:
+        self.fetch(lambda: load_tasks(self.repository, self.pr_id), self.show_tasks)
+
+    def show_tasks(self, tasks: list[Task]) -> None:
+        self.tasks = {str(task.id): task for task in tasks}
+        table = self.query_one(DataTable)
+        row = table.cursor_row
+        table.clear()
+        for key, task in self.tasks.items():
+            table.add_row(*task_cells(task), key=key)
+        table.move_cursor(row=row)
+
+    def selected_id(self) -> int | None:
+        key = self.selected()
+        return None if key is None else int(key)
+
+    def action_new(self) -> None:
+        self.ask(
+            "New task; Enter adds it",
+            lambda text: self.act(lambda: add_task(self.repository, self.pr_id, text), "Task added."),
+        )
+
+    def action_edit(self) -> None:
+        if (task_id := self.selected_id()) is None:
+            return
+        task = self.tasks[str(task_id)]
+        self.ask(
+            "Edit; Enter saves",
+            lambda text: self.act(lambda: edit_task(self.repository, self.pr_id, task_id, text), "Saved."),
+            (task.content.raw if task.content else None) or "",
+        )
+
+    def action_state(self, state: TaskState) -> None:
+        if (task_id := self.selected_id()) is not None:
+            done = "Task resolved." if state == "RESOLVED" else "Task reopened."
+            self.act(lambda: set_task_state(self.repository, self.pr_id, task_id, state), done)
+
+    def action_delete(self) -> None:
+        if (task_id := self.selected_id()) is not None:
+            self.confirm_delete(
+                lambda: self.act(lambda: delete_task(self.repository, self.pr_id, task_id), "Task deleted.")
+            )
+
+
+__all__ = [
+    "BitbucketScreen",
+    "EditorScreen",
+    "LogScreen",
+    "MergeScreen",
+    "PullRequestScreen",
+    "StepsScreen",
+    "TasksScreen",
+    "TextScreen",
+    "ThreadsScreen",
+    "detail_text",
+]

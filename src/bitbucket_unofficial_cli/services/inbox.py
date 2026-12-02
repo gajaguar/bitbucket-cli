@@ -5,6 +5,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 from typing import Final
 
+from bitbucket_unofficial_cli.services.pr_threads import current_user
 from bitbucket_unofficial_cli.services.pull_requests import workspace_pull_requests
 from bitbucket_unofficial_cli.services.scopes import needing
 
@@ -101,8 +102,7 @@ def apply_filters(rows: Iterable[InboxRow], filters: InboxFilters) -> list[Inbox
 # shortcut: one statuses request per pull request, made in sequence; run them concurrently if a
 # refresh grows too slow.
 def load_inbox(client: BitbucketClient, workspace: str, *, notify: Callable[[str], None]) -> list[InboxRow]:
-    with needing("read your account"):
-        me = str(client.user.me().uuid)
+    me = current_user(client)
     ws = client.workspace(workspace)
     with needing("list pull requests"):
         pull_requests = workspace_pull_requests(ws, notify=notify, q=inbox_query(me), fields=INBOX_FIELDS)

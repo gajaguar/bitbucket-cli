@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 
 type InboxLoader = Callable[[Callable[[str], None]], list[InboxRow]]  # pylint: disable=gajaguar-module-const-naming
 type RepositoryOpener = Callable[[str], RepositoryClient]  # pylint: disable=gajaguar-module-const-naming
+type AccountLoader = Callable[[], str]  # pylint: disable=gajaguar-module-const-naming
 
 COLUMNS: Final = ("Repository", "ID", "Title", "Author", "Approvals", "Comments", "Tasks", "Build", "Draft")
 # A cap, so a long Retry-After cannot leave the inbox stale for hours.
@@ -71,10 +72,16 @@ class InboxApp(App[None]):
     ]
 
     def __init__(
-        self, loader: InboxLoader, settings: TuiSettings, workspace: str, repository: RepositoryOpener
+        self,
+        loader: InboxLoader,
+        settings: TuiSettings,
+        workspace: str,
+        repository: RepositoryOpener,
+        account: AccountLoader,
     ) -> None:
         super().__init__()
         self.loader = loader
+        self.account = account
         self.repository = repository
         self.settings = settings
         self.workspace = workspace
@@ -129,7 +136,7 @@ class InboxApp(App[None]):
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         repository, _, pr_id = str(event.row_key.value).rpartition("#")
-        self.push_screen(PullRequestScreen(self.repository(repository), int(pr_id)))
+        self.push_screen(PullRequestScreen(self.repository(repository), int(pr_id), self.account))
 
     def show_rows(self) -> None:
         # The inbox screen, not the active one: a refresh can finish while a pull request is open.
@@ -164,4 +171,4 @@ class InboxApp(App[None]):
             self.call_from_thread(self.loaded, rows)
 
 
-__all__ = ["COLUMNS", "MAX_RATE_LIMIT_WAIT", "InboxApp", "InboxLoader", "RepositoryOpener"]
+__all__ = ["COLUMNS", "MAX_RATE_LIMIT_WAIT", "AccountLoader", "InboxApp", "InboxLoader", "RepositoryOpener"]

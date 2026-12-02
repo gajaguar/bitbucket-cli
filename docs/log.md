@@ -2,6 +2,13 @@
 
 ## 2026-12-02
 
+* **Change**: [`tui-roadmap.md`](tui-roadmap.md) marks phase 3 delivered in
+  `1.6.0` and records its decisions: the keys, thread grouping, ownership and
+  general-only new threads.
+* **Change**: [`coverage.md`](coverage.md) adds the comment threads and tasks
+  row of `bitbucket tui`.
+* **Change**: `skills/bitbucket-pull-requests/SKILL.md` points interactive
+  comment threads and tasks at `bitbucket tui`.
 * **Change**: [`tui-roadmap.md`](tui-roadmap.md) marks phase 2 delivered in
   `1.5.0` and records its decisions: the detail, the keys, the merge wait and
   the pipelines of the source branch.
