@@ -22,16 +22,19 @@ from bitbucket_unofficial_cli.runtime.errors import CliError
 from bitbucket_unofficial_cli.runtime.errors import describe
 from bitbucket_unofficial_cli.services.inbox import InboxFilters
 from bitbucket_unofficial_cli.services.inbox import apply_filters
+from bitbucket_unofficial_cli.tui.detail import PullRequestScreen
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from bitbucket.repository import RepositoryClient
     from textual.app import ComposeResult
 
     from bitbucket_unofficial_cli.config.settings import TuiSettings
     from bitbucket_unofficial_cli.services.inbox import InboxRow
 
 type InboxLoader = Callable[[Callable[[str], None]], list[InboxRow]]  # pylint: disable=gajaguar-module-const-naming
+type RepositoryOpener = Callable[[str], RepositoryClient]  # pylint: disable=gajaguar-module-const-naming
 
 COLUMNS: Final = ("Repository", "ID", "Title", "Author", "Approvals", "Comments", "Tasks", "Build", "Draft")
 # A cap, so a long Retry-After cannot leave the inbox stale for hours.
@@ -67,9 +70,12 @@ class InboxApp(App[None]):
         Binding("q", "quit", "Quit"),
     ]
 
-    def __init__(self, loader: InboxLoader, settings: TuiSettings, workspace: str) -> None:
+    def __init__(
+        self, loader: InboxLoader, settings: TuiSettings, workspace: str, repository: RepositoryOpener
+    ) -> None:
         super().__init__()
         self.loader = loader
+        self.repository = repository
         self.settings = settings
         self.workspace = workspace
         self.rows: list[InboxRow] = []
@@ -92,6 +98,9 @@ class InboxApp(App[None]):
     @override
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         del parameters
+        # The inbox keys act on the inbox only, not on a pull request screen pushed over it.
+        if len(self.screen_stack) > 1 and action not in {"quit", "show_help_panel"}:
+            return False
         return action != "refresh" or self.settings.refresh_key
 
     def action_cursor_down(self) -> None:
@@ -118,8 +127,13 @@ class InboxApp(App[None]):
     def on_input_submitted(self) -> None:
         self.query_one(DataTable).focus()
 
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        repository, _, pr_id = str(event.row_key.value).rpartition("#")
+        self.push_screen(PullRequestScreen(self.repository(repository), int(pr_id)))
+
     def show_rows(self) -> None:
-        table = self.query_one(DataTable)
+        # The inbox screen, not the active one: a refresh can finish while a pull request is open.
+        table = self.screen_stack[0].query_one(DataTable)
         table.clear()
         shown = apply_filters(self.rows, self.filters)
         for row in shown:
@@ -150,4 +164,4 @@ class InboxApp(App[None]):
             self.call_from_thread(self.loaded, rows)
 
 
-__all__ = ["COLUMNS", "MAX_RATE_LIMIT_WAIT", "InboxApp", "InboxLoader"]
+__all__ = ["COLUMNS", "MAX_RATE_LIMIT_WAIT", "InboxApp", "InboxLoader", "RepositoryOpener"]

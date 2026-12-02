@@ -2,6 +2,13 @@
 
 ## 2026-12-02
 
+* **Change**: [`tui-roadmap.md`](tui-roadmap.md) marks phase 2 delivered in
+  `1.5.0` and records its decisions: the detail, the keys, the merge wait and
+  the pipelines of the source branch.
+* **Change**: [`coverage.md`](coverage.md) adds the pull request detail row of
+  `bitbucket tui`.
+* **Change**: `skills/bitbucket-pull-requests/SKILL.md` points interactive
+  review, merge and failed builds at `bitbucket tui`.
 * **Change**: [`tui-roadmap.md`](tui-roadmap.md) marks phase 1 delivered in
   `1.4.0` and records its decisions: the scope table, the `RateLimitError`
   wait, the inbox query, `task_count` and the `[tui]` settings.

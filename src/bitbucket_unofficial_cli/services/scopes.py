@@ -18,6 +18,13 @@ ACTION_SCOPES: Final = {
     "read your account": "read:user:bitbucket (OAuth: account)",
     "list pull requests": "read:repository:bitbucket and read:pullrequest:bitbucket (OAuth: pullrequest)",
     "read build statuses": "read:pullrequest:bitbucket (OAuth: pullrequest)",
+    "read the pull request": "read:pullrequest:bitbucket (OAuth: pullrequest)",
+    "approve the pull request": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
+    "withdraw the approval": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
+    "request changes": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
+    "withdraw the change request": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
+    "merge the pull request": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
+    "read pipelines": "read:pipeline:bitbucket (OAuth: pipeline)",
 }
 
 

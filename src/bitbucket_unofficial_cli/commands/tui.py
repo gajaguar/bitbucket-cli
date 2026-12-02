@@ -34,4 +34,10 @@ def tui(ctx: typer.Context) -> None:
     workspace = app_context.workspace_slug()
     client = app_context.client(retry=TUI_RETRY)
     settings = app_context.services.settings.load().tui
-    InboxApp(lambda notify: load_inbox(client, workspace, notify=notify), settings, workspace).run()
+    InboxApp(
+        lambda notify: load_inbox(client, workspace, notify=notify),
+        settings,
+        workspace,
+        # Inbox rows are keyed `workspace/slug`; the slug opens the repository.
+        lambda full_name: client.workspace(workspace).repository(full_name.rpartition("/")[2]),
+    ).run()
