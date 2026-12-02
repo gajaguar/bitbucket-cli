@@ -2,6 +2,13 @@
 
 ## 2026-12-02
 
+* **Change**: [`tui-roadmap.md`](tui-roadmap.md) marks phase 4 delivered in
+  `1.7.0`, so every phase is done, and records its decisions: the keys, the
+  YAML parsing, the typed confirmation and plain variables.
+* **Change**: [`coverage.md`](coverage.md) adds the custom pipelines row of
+  `bitbucket tui`.
+* **Change**: `skills/bitbucket-pipelines/SKILL.md` points interactive custom
+  pipeline runs at `bitbucket tui`.
 * **Change**: [`tui-roadmap.md`](tui-roadmap.md) marks phase 3 delivered in
   `1.6.0` and records its decisions: the keys, thread grouping, ownership and
   general-only new threads.

@@ -23,18 +23,18 @@ from bitbucket_unofficial_cli.runtime.errors import describe
 from bitbucket_unofficial_cli.services.inbox import InboxFilters
 from bitbucket_unofficial_cli.services.inbox import apply_filters
 from bitbucket_unofficial_cli.tui.detail import PullRequestScreen
+from bitbucket_unofficial_cli.tui.pipelines import RepositoriesScreen
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from bitbucket.repository import RepositoryClient
+    from bitbucket.workspace import WorkspaceClient
     from textual.app import ComposeResult
 
     from bitbucket_unofficial_cli.config.settings import TuiSettings
     from bitbucket_unofficial_cli.services.inbox import InboxRow
 
 type InboxLoader = Callable[[Callable[[str], None]], list[InboxRow]]  # pylint: disable=gajaguar-module-const-naming
-type RepositoryOpener = Callable[[str], RepositoryClient]  # pylint: disable=gajaguar-module-const-naming
 type AccountLoader = Callable[[], str]  # pylint: disable=gajaguar-module-const-naming
 
 COLUMNS: Final = ("Repository", "ID", "Title", "Author", "Approvals", "Comments", "Tasks", "Build", "Draft")
@@ -68,6 +68,7 @@ class InboxApp(App[None]):
         Binding("b", "toggle_filter('successful_builds')", "Builds passed"),
         Binding("t", "toggle_filter('tasks_resolved')", "Tasks resolved"),
         Binding("d", "toggle_filter('exclude_drafts')", "No drafts"),
+        Binding("p", "pipelines", "Run pipeline"),
         Binding("q", "quit", "Quit"),
     ]
 
@@ -75,14 +76,12 @@ class InboxApp(App[None]):
         self,
         loader: InboxLoader,
         settings: TuiSettings,
-        workspace: str,
-        repository: RepositoryOpener,
+        workspace: WorkspaceClient,
         account: AccountLoader,
     ) -> None:
         super().__init__()
         self.loader = loader
         self.account = account
-        self.repository = repository
         self.settings = settings
         self.workspace = workspace
         self.rows: list[InboxRow] = []
@@ -127,6 +126,9 @@ class InboxApp(App[None]):
         self.filters = replace(self.filters, **changes)
         self.show_rows()
 
+    def action_pipelines(self) -> None:
+        self.push_screen(RepositoriesScreen(self.workspace))
+
     def on_input_changed(self, event: Input.Changed) -> None:
         self.filters = replace(self.filters, text=event.value)
         self.show_rows()
@@ -135,8 +137,10 @@ class InboxApp(App[None]):
         self.query_one(DataTable).focus()
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
-        repository, _, pr_id = str(event.row_key.value).rpartition("#")
-        self.push_screen(PullRequestScreen(self.repository(repository), int(pr_id), self.account))
+        # Inbox rows are keyed `workspace/slug#id`; the slug opens the repository.
+        full_name, _, pr_id = str(event.row_key.value).rpartition("#")
+        repository = self.workspace.repository(full_name.rpartition("/")[2])
+        self.push_screen(PullRequestScreen(repository, int(pr_id), self.account))
 
     def show_rows(self) -> None:
         # The inbox screen, not the active one: a refresh can finish while a pull request is open.
@@ -148,7 +152,7 @@ class InboxApp(App[None]):
         active = [
             field.name.replace("_", " ") for field in fields(self.filters) if getattr(self.filters, field.name) is True
         ]
-        self.sub_title = " · ".join([self.workspace, f"{len(shown)} of {len(self.rows)}", *active])
+        self.sub_title = " · ".join([str(self.workspace.slug), f"{len(shown)} of {len(self.rows)}", *active])
 
     def loaded(self, rows: list[InboxRow]) -> None:
         self.rows = rows
@@ -171,4 +175,10 @@ class InboxApp(App[None]):
             self.call_from_thread(self.loaded, rows)
 
 
-__all__ = ["COLUMNS", "MAX_RATE_LIMIT_WAIT", "AccountLoader", "InboxApp", "InboxLoader", "RepositoryOpener"]
+__all__ = [
+    "COLUMNS",
+    "MAX_RATE_LIMIT_WAIT",
+    "AccountLoader",
+    "InboxApp",
+    "InboxLoader",
+]

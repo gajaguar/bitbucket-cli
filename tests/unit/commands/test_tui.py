@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     import pytest
-    from bitbucket.repository import RepositoryClient
+    from bitbucket.workspace import WorkspaceClient
     from textual.pilot import Pilot
     from typer import Typer
     from typer.testing import CliRunner
@@ -85,12 +85,17 @@ def _pilot(app: InboxApp, keys: list[str]) -> tuple[int, str]:
 
 
 def _app(loader: Callable[[Callable[[str], None]], list[InboxRow]]) -> InboxApp:
-    return InboxApp(loader, TuiSettings(refresh_interval=0, refresh_key=False), "acme", _repository, lambda: ME)
+    return InboxApp(
+        loader,
+        TuiSettings(refresh_interval=0, refresh_key=False),
+        _workspace(),
+        lambda: ME,
+    )
 
 
-def _repository(full_name: str) -> RepositoryClient:
+def _workspace() -> WorkspaceClient:
     client = BitbucketClient(access_token="tok", options=ClientOptions(base_url=BASE_URL, retry=NO_RETRY))
-    return client.workspace("acme").repository(full_name.rpartition("/")[2])
+    return client.workspace("acme")
 
 
 def test_the_inbox_filters_with_keys_and_text() -> None:
@@ -220,3 +225,45 @@ def test_threads_expand_offer_edit_on_mine_only_and_act() -> None:
     assert not resolve.called
     assert json.loads(create.calls.last.request.content) == {"content": {"raw": "hi"}}
     assert notes == ["Thread resolved.", "Thread added."]
+
+
+async def _run_custom(app: InboxApp) -> list[str]:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        for keys in (["p"], ["enter"], ["enter"], ["enter"], ["ctrl+s"], [*"nope", "enter"]):
+            await pilot.press(*keys)
+            await _settle(app, pilot)
+        for keys in (["enter"], ["ctrl+s"], [*"deploy", "enter"], ["s"]):
+            await pilot.press(*keys)
+            await _settle(app, pilot)
+        return [str(app.screen.query_one(DataTable).get_row_at(0)[0])]
+
+
+@respx.mock
+def test_a_custom_pipeline_runs_only_after_its_name_is_typed() -> None:
+    # Arrange
+    widgets = f"{REPOS}/widgets"
+    respx.get(REPOS).mock(return_value=page([{"full_name": "acme/widgets"}]))
+    yml = b"pipelines:\n  custom:\n    deploy:\n      - variables:\n          - name: ENV\n            default: dev\n"
+    respx.get(f"{widgets}/refs/branches").mock(return_value=page([{"name": "main"}]))
+    respx.get(f"{widgets}/src/main/bitbucket-pipelines.yml").mock(return_value=httpx.Response(200, content=yml))
+    create = respx.post(f"{widgets}/pipelines").mock(
+        return_value=httpx.Response(201, json={"uuid": "{p1}", "build_number": 5})
+    )
+    respx.get(f"{widgets}/pipelines/{{p1}}/steps").mock(return_value=page([{"uuid": "{s1}", "name": "Deploy"}]))
+    stop = respx.post(f"{widgets}/pipelines/{{p1}}/stopPipeline").mock(return_value=httpx.Response(204))
+    app = _app(lambda notify: [])
+    notes: list[str] = []
+    app.notify = lambda message, **options: notes.append(message)  # type: ignore[method-assign]
+    # Act
+    steps = asyncio.run(_run_custom(app))
+    # Assert
+    assert create.call_count == 1
+    assert json.loads(create.calls.last.request.content)["variables"] == [{"key": "ENV", "value": "dev"}]
+    assert stop.called
+    assert steps == ["Deploy"]
+    assert notes == [
+        "The name typed does not match 'deploy'; the pipeline was not started.",
+        "Started pipeline 5.",
+        "Stop requested.",
+    ]

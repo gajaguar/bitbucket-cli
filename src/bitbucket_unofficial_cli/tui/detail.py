@@ -209,11 +209,16 @@ class StepsScreen(BitbucketScreen):
         self.sub_title = "Steps; Enter shows the log"
         self.query_one(DataTable).add_columns("Step", "State", "Result")
         self.query_one(DataTable).focus()
+        self.action_reload()
+
+    def action_reload(self) -> None:
         self.fetch(lambda: pipeline_steps(self.repository, self.pipeline), self.show_steps)
 
     def show_steps(self, steps: list[Any]) -> None:
+        table = self.query_one(DataTable)
+        table.clear()
         for step in steps:
-            self.query_one(DataTable).add_row(*step_cells(step), key=str(step.uuid))
+            table.add_row(*step_cells(step), key=str(step.uuid))
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         event.stop()

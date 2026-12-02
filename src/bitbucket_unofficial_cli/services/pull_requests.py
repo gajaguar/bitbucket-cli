@@ -23,6 +23,11 @@ FALLBACK_NOTICE: Final = (
 
 # The internal route is undocumented and can break without notice, so a failure falls back to one
 # query per repository. The list is materialized so the failure surfaces here, not mid-iteration.
+def repository_slugs(workspace: WorkspaceClient) -> list[str]:
+    # The read model has no `slug`; `full_name` is `workspace/slug`.
+    return [str(repository.full_name).rpartition("/")[2] for repository in workspace.repositories.list()]
+
+
 def workspace_pull_requests(
     workspace: WorkspaceClient,
     *,
@@ -36,9 +41,11 @@ def workspace_pull_requests(
     except BitbucketError:
         notify(FALLBACK_NOTICE)
     params = filters(q=q, sort=sort, fields=fields, state=_ALL_STATES)
-    # The read model has no `slug`; `full_name` is `workspace/slug`.
-    slugs = [str(repository.full_name).rpartition("/")[2] for repository in workspace.repositories.list()]
-    return [pull_request for slug in slugs for pull_request in workspace.repository(slug).pull_requests.list(**params)]
+    return [
+        pull_request
+        for slug in repository_slugs(workspace)
+        for pull_request in workspace.repository(slug).pull_requests.list(**params)
+    ]
 
 
-__all__ = ["FALLBACK_NOTICE", "workspace_pull_requests"]
+__all__ = ["FALLBACK_NOTICE", "repository_slugs", "workspace_pull_requests"]
