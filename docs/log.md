@@ -1,5 +1,11 @@
 # Directory Update Log
 
+## 2026-12-02
+
+* **Change**: [`tui-roadmap.md`](tui-roadmap.md) records that
+  `bitbucket-unofficial-sdk` 1.5.0 calls the internal pull request endpoint,
+  so the "Constraints" decision about it is resolved.
+
 ## 2026-12-01
 
 * **Addition**: [`tui-roadmap.md`](tui-roadmap.md), the product definition of
