@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+from typing import Final
+
+import httpx
+import pytest
+import respx
+from bitbucket import NO_RETRY
+from bitbucket import BitbucketClient
+from bitbucket import ClientOptions
+from bitbucket.models.status import PullRequestStatus
+
+from bitbucket_unofficial_cli.runtime.errors import CliError
+from bitbucket_unofficial_cli.runtime.exit_codes import ExitCode
+from bitbucket_unofficial_cli.services.inbox import INBOX_FIELDS
+from bitbucket_unofficial_cli.services.inbox import InboxFilters
+from bitbucket_unofficial_cli.services.inbox import InboxRow
+from bitbucket_unofficial_cli.services.inbox import apply_filters
+from bitbucket_unofficial_cli.services.inbox import build_state
+from bitbucket_unofficial_cli.services.inbox import inbox_query
+from bitbucket_unofficial_cli.services.inbox import load_inbox
+from bitbucket_unofficial_cli.services.pull_requests import FALLBACK_NOTICE
+from tests.conftest import BASE_URL
+from tests.conftest import USER_PAYLOAD
+from tests.unit.commands.support import REPOS
+from tests.unit.commands.support import page
+
+INTERNAL: Final = "https://fake.bitbucket.test/internal/workspaces/acme/pullrequests"
+STATUSES: Final = f"{REPOS}/widgets/pullrequests/7/statuses"
+ME: Final = str(USER_PAYLOAD["uuid"])
+OTHER: Final = "{44444444-4444-4444-4444-444444444444}"
+PULL_REQUEST: Final = {
+    "id": 7,
+    "title": "Fix it",
+    "state": "OPEN",
+    "draft": True,
+    "comment_count": 2,
+    "task_count": 1,
+    "author": {"display_name": "Ann", "uuid": OTHER},
+    "destination": {"repository": {"full_name": "acme/widgets"}},
+    "reviewers": [{"uuid": ME}],
+    "participants": [
+        {"user": {"uuid": OTHER}, "role": "REVIEWER", "approved": True},
+        {"user": {"uuid": ME}, "role": "REVIEWER", "approved": False},
+    ],
+}
+EXPECTED_ROW: Final = InboxRow(
+    repository="acme/widgets",
+    id=7,
+    title="Fix it",
+    author="Ann",
+    approvals=1,
+    comments=2,
+    tasks=1,
+    build="FAILED",
+    draft=True,
+    needs_my_review=True,
+)
+
+
+def _client() -> BitbucketClient:
+    return BitbucketClient(access_token="tok", options=ClientOptions(base_url=BASE_URL, retry=NO_RETRY))
+
+
+def _row(**changes: object) -> InboxRow:
+    values: dict[str, object] = {
+        "repository": "acme/widgets",
+        "id": 1,
+        "title": "Fix it",
+        "author": "Ann",
+        "approvals": 0,
+        "comments": 0,
+        "tasks": 0,
+        "build": "SUCCESSFUL",
+        "draft": False,
+        "needs_my_review": False,
+    }
+    return InboxRow(**{**values, **changes})  # type: ignore[arg-type]
+
+
+@respx.mock
+def test_both_data_paths_build_the_same_inbox() -> None:
+    # Arrange
+    respx.get(f"{BASE_URL}/user").mock(return_value=httpx.Response(200, json=USER_PAYLOAD))
+    internal = respx.get(INTERNAL).mock(return_value=page([PULL_REQUEST]))
+    respx.get(REPOS).mock(return_value=page([{"full_name": "acme/widgets"}]))
+    repo_route = respx.get(f"{REPOS}/widgets/pullrequests").mock(return_value=page([PULL_REQUEST]))
+    respx.get(STATUSES).mock(return_value=page([{"state": "SUCCESSFUL"}, {"state": "FAILED"}]))
+    notices: list[str] = []
+    # Act
+    fast = load_inbox(_client(), "acme", notify=notices.append)
+    internal.mock(return_value=httpx.Response(500))
+    slow = load_inbox(_client(), "acme", notify=notices.append)
+    # Assert
+    assert fast == slow == [EXPECTED_ROW]
+    assert notices == [FALLBACK_NOTICE]
+    assert internal.calls[0].request.url.params["q"] == inbox_query(ME)
+    assert internal.calls[0].request.url.params["fields"] == INBOX_FIELDS
+    assert repo_route.calls.last.request.url.params["q"] == inbox_query(ME)
+
+
+@respx.mock
+def test_a_refused_request_names_the_action_and_the_scope() -> None:
+    # Arrange
+    respx.get(f"{BASE_URL}/user").mock(return_value=httpx.Response(200, json=USER_PAYLOAD))
+    respx.get(INTERNAL).mock(return_value=page([PULL_REQUEST]))
+    refusal = {"type": "error", "error": {"message": "Your credentials lack one or more required privilege scopes."}}
+    respx.get(STATUSES).mock(return_value=httpx.Response(403, json=refusal))
+    # Act
+    with pytest.raises(CliError) as caught:
+        load_inbox(_client(), "acme", notify=print)
+    # Assert
+    assert caught.value.exit_code is ExitCode.FORBIDDEN
+    assert caught.value.message == (
+        "Bitbucket refused to read build statuses: the credential needs read:pullrequest:bitbucket "
+        "(OAuth: pullrequest). Bitbucket says: Your credentials lack one or more required privilege scopes."
+    )
+
+
+@pytest.mark.parametrize(
+    ("states", "expected"),
+    [
+        ([], ""),
+        (["SUCCESSFUL"], "SUCCESSFUL"),
+        (["SUCCESSFUL", "INPROGRESS"], "INPROGRESS"),
+        (["INPROGRESS", "STOPPED"], "STOPPED"),
+        (["STOPPED", "FAILED", "SUCCESSFUL"], "FAILED"),
+    ],
+)
+def test_the_worst_build_state_wins(states: list[str], expected: str) -> None:
+    # Arrange
+    statuses = [PullRequestStatus.model_validate({"state": state}) for state in states]
+    # Act
+    state = build_state(statuses)
+    # Assert
+    assert state == expected
+
+
+@pytest.mark.parametrize(
+    ("filters", "expected"),
+    [
+        (InboxFilters(), [1, 2, 3, 4, 5]),
+        (InboxFilters(needs_my_review=True), [2]),
+        (InboxFilters(successful_builds=True), [1, 2, 4, 5]),
+        (InboxFilters(tasks_resolved=True), [1, 2, 3, 5]),
+        (InboxFilters(exclude_drafts=True), [1, 2, 3, 4]),
+        (InboxFilters(text="Gadgets"), [5]),
+        (InboxFilters(successful_builds=True, tasks_resolved=True, exclude_drafts=True), [1, 2]),
+    ],
+)
+def test_filters_keep_the_matching_pull_requests(filters: InboxFilters, expected: list[int]) -> None:
+    # Arrange
+    rows = [
+        _row(id=1),
+        _row(id=2, needs_my_review=True),
+        _row(id=3, build="FAILED"),
+        _row(id=4, tasks=2),
+        _row(id=5, draft=True, repository="acme/gadgets"),
+    ]
+    # Act
+    kept = apply_filters(rows, filters)
+    # Assert
+    assert [row.id for row in kept] == expected

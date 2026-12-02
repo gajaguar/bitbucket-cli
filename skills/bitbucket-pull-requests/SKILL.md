@@ -37,6 +37,10 @@ skill; for builds, the `bitbucket-pipelines` skill.
 - Fields without a flag go through `--from-file FILE` (or `-` for stdin) as
   JSON; a flag overrides the same field in the file.
 - Reviewers are passed as UUIDs with a repeatable `--reviewer`.
+- `bitbucket tui` is an interactive terminal app for a person; MUST NOT run
+  it. When the user asks for a workspace inbox, suggest they run it
+  themselves (it needs the `tui` extra:
+  `uv tool install 'bitbucket-unofficial-cli[tui]'`).
 
 ## Instructions
 

@@ -61,6 +61,7 @@ Every row is `done` as of `1.0.0`. The notation is:
 | `diff`, `patch`, `diffstat`, `commits`, `conflicts`, `activity`           | `bitbucket pr diff`, `patch`, `files`, ...               | 0.3.0   | done   |
 | `comments(id)` CRUD, `resolve`, `unresolve`                               | `bitbucket pr comment`                                   | 0.3.0   | done   |
 | `tasks(id)` CRUD, `statuses(id)`, `properties(id)`                        | `bitbucket pr task`, `status`, `property`                | 0.3.0   | done   |
+| `ws.internal_pull_requests()`, `statuses(id)` (SDK 1.5.0)                 | `bitbucket tui` (workspace inbox, `tui` extra)           | 1.4.0   | done   |
 
 ## Refs, commits and source
 

@@ -13,6 +13,8 @@ from bitbucket_unofficial_cli.auth.credentials import ApiTokenCredential
 from bitbucket_unofficial_cli.auth.oauth import OAuthTokenProvider
 
 if TYPE_CHECKING:
+    from bitbucket import RetryPolicy
+
     from bitbucket_unofficial_cli.auth.credentials import Credential
     from bitbucket_unofficial_cli.auth.credentials import OAuthCredential
     from bitbucket_unofficial_cli.auth.oauth import OAuthClient
@@ -30,6 +32,7 @@ class ClientRequest:
     oauth: OAuthClient
     on_renew: Callable[[OAuthCredential], None] = _ignore
     verbose: bool = False
+    retry: RetryPolicy | None = None
 
 
 type ClientFactory = Callable[[ClientRequest], BitbucketClient]  # pylint: disable=gajaguar-module-const-naming
@@ -61,4 +64,4 @@ def build_client(request: ClientRequest, options: ClientOptions) -> BitbucketCli
 
 
 def create_sdk_client(request: ClientRequest) -> BitbucketClient:
-    return build_client(request, ClientOptions(event_hooks=event_hooks(verbose=request.verbose)))
+    return build_client(request, ClientOptions(event_hooks=event_hooks(verbose=request.verbose), retry=request.retry))
