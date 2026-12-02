@@ -2,6 +2,10 @@
 
 ## 2026-12-02
 
+* **Change**: [`tui-roadmap.md`](tui-roadmap.md) marks phase 1 delivered in
+  `1.4.0` and records its decisions: the scope table, the `RateLimitError`
+  wait, the inbox query, `task_count` and the `[tui]` settings.
+* **Change**: [`coverage.md`](coverage.md) adds the `bitbucket tui` row.
 * **Change**: [`tui-roadmap.md`](tui-roadmap.md) records that
   `bitbucket-unofficial-sdk` 1.5.0 calls the internal pull request endpoint,
   so the "Constraints" decision about it is resolved.

@@ -84,7 +84,7 @@ Each phase is one minor release, as
 
 | Phase | Delivers                                                                                                            |
 | ----- | ------------------------------------------------------------------------------------------------------------------- |
-| 1     | `bitbucket tui`, the `tui` extra, the inbox with its filters and refresh, the settings, the scope messages          |
+| 1     | Delivered in `1.4.0`: `bitbucket tui`, the `tui` extra, the inbox, filters, refresh, settings, scope messages       |
 | 2     | Pull request detail: approve, request changes, merge, and the pipelines, steps and logs of the pull request         |
 | 3     | Comment threads and tasks                                                                                           |
 | 4     | Custom pipelines: repository picker, branch, pipeline, variables, typed confirmation, and the view of the run       |
@@ -98,11 +98,38 @@ Each phase is one minor release, as
 - **The client stays synchronous.** The TUI calls the synchronous client from
   Textual worker threads. The OAuth token provider renews a token with a
   blocking call, and the SDK rejects a provider that returns a coroutine.
-- **Retries.** The TUI limits how long the SDK waits on `Retry-After` and
-  shows the wait instead of freezing.
+- **Retries.** The TUI's client sets `RetryPolicy(max_retry_after=0)`, so a
+  `429` with `Retry-After` comes back at once as `RateLimitError`. The app
+  shows the wait and refreshes after it, capped at 300 seconds.
 - **Custom pipelines come from the repository.** The list and the variables
   are read from `bitbucket-pipelines.yml` at the chosen branch. The file can
   use YAML anchors, so it needs a YAML parser.
-- **A scope message needs the scope.** Phase 1 checks whether a Bitbucket 403
-  response names the missing scope; if it does not, the TUI keeps a table of
-  the scope each action needs.
+- **A scope message needs the scope.** The SDK turns a 403's `detail` into a
+  string, so it gives no scope to read. `services/scopes.py` keeps a table of
+  the scope each action needs, API token scope and OAuth permission, and the
+  message adds Bitbucket's own text.
+
+## Phase 1 decisions
+
+- **Inbox query.** `state="OPEN" AND (reviewers.uuid="{me}" OR author.uuid="{me}")`,
+  with `fields` asking for the destination repository, `participants` and
+  `reviewers`. "Needs my review" means a reviewer who has not approved yet,
+  read from `participants`.
+- **Build status.** The worst state of the pull request's statuses wins:
+  `FAILED`, then `STOPPED`, then `INPROGRESS`, else `SUCCESSFUL`; empty when
+  there is none.
+- **Tasks.** Bitbucket's specification describes `task_count` as the number of
+  open tasks, so "all tasks resolved" is `task_count == 0`. It was not checked
+  against a live workspace.
+- **Keys.** `j`/`k` move, `/` focuses the text filter (repository, title or
+  author), `?` shows the keys, `r` refreshes, and `m`, `b`, `t`, `d` toggle
+  needs my review, successful builds, tasks resolved and exclude drafts.
+
+The refresh settings live in the `[tui]` table of `config.toml`
+(`bitbucket config path` prints its location):
+
+```toml
+[tui]
+refresh_interval = 3600 # seconds between automatic refreshes; 0 turns them off
+refresh_key = true      # false turns the refresh key off
+```

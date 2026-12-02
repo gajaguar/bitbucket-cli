@@ -1,0 +1,37 @@
+from __future__ import annotations
+
+from contextlib import contextmanager
+from typing import TYPE_CHECKING
+from typing import Final
+
+from bitbucket.errors import ForbiddenError
+
+from bitbucket_unofficial_cli.runtime.errors import CliError
+from bitbucket_unofficial_cli.runtime.exit_codes import ExitCode
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+# The SDK flattens a 403's `detail` to a string, so the scope each action needs is kept here:
+# the API token scope first, then the OAuth consumer permission.
+ACTION_SCOPES: Final = {
+    "read your account": "read:user:bitbucket (OAuth: account)",
+    "list pull requests": "read:repository:bitbucket and read:pullrequest:bitbucket (OAuth: pullrequest)",
+    "read build statuses": "read:pullrequest:bitbucket (OAuth: pullrequest)",
+}
+
+
+def scope_message(action: str, error: ForbiddenError) -> str:
+    refusal = f" Bitbucket says: {error.message}" if error.message else ""
+    return f"Bitbucket refused to {action}: the credential needs {ACTION_SCOPES[action]}.{refusal}"
+
+
+@contextmanager
+def needing(action: str) -> Generator[None]:
+    try:
+        yield
+    except ForbiddenError as error:
+        raise CliError(scope_message(action, error), exit_code=ExitCode.FORBIDDEN) from error
+
+
+__all__ = ["ACTION_SCOPES", "needing", "scope_message"]

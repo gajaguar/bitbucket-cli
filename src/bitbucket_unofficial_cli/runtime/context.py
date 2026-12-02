@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
     from bitbucket import BitbucketClient
     from bitbucket import RepositoryClient
+    from bitbucket import RetryPolicy
     from bitbucket import WorkspaceClient
 
     from bitbucket_unofficial_cli.auth.credentials import Credential
@@ -71,7 +72,8 @@ class AppContext:
             self._store_renewed(resolved, credential)
         return credential
 
-    def client(self) -> BitbucketClient:
+    # The retry policy applies only to the call that creates the client, the first one of the command.
+    def client(self, *, retry: RetryPolicy | None = None) -> BitbucketClient:
         if self._client is None:
             resolved = self.credential()
             request = ClientRequest(
@@ -79,6 +81,7 @@ class AppContext:
                 oauth=self.services.oauth,
                 on_renew=lambda renewed: self._store_renewed(resolved, renewed),
                 verbose=self.options.verbose,
+                retry=retry,
             )
             self._client = self.services.clients(request)
         return self._client

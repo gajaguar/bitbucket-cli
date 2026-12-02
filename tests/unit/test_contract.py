@@ -52,11 +52,12 @@ COMMAND_GROUPS: Final = frozenset({
     "source",
     "tag",
     "team",
+    "tui",
     "user",
     "webhook",
     "workspace",
 })
-SETTINGS_KEYS: Final = frozenset({"default_profile", "output", "profiles"})
+SETTINGS_KEYS: Final = frozenset({"default_profile", "output", "profiles", "tui"})
 PROFILE_KEYS: Final = frozenset({"workspace", "account_id", "display_name"})
 GLOBAL_OPTIONS: Final = frozenset({"--profile", "--workspace", "--output", "--verbose", "--version"})
 

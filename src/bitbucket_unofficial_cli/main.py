@@ -42,6 +42,7 @@ from bitbucket_unofficial_cli.commands import snippet
 from bitbucket_unofficial_cli.commands import source
 from bitbucket_unofficial_cli.commands import tag
 from bitbucket_unofficial_cli.commands import team
+from bitbucket_unofficial_cli.commands import tui
 from bitbucket_unofficial_cli.commands import user
 from bitbucket_unofficial_cli.commands import webhook
 from bitbucket_unofficial_cli.commands import workspace
@@ -165,6 +166,7 @@ def create_app(services_factory: Callable[[], Services] = default_services) -> t
     cli.add_typer(permission.APP, name="permission")
     cli.add_typer(webhook.APP, name="webhook")
     cli.add_typer(hook_event.APP, name="hook-event")
+    cli.add_typer(tui.APP, name="tui")
     return cli
 
 
