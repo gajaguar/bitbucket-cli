@@ -92,9 +92,9 @@ Each phase is one minor release, as
 ## Constraints
 
 - **Bitbucket is reached through the SDK only**, as [Layering](architecture/layering.md)
-  requires. The internal endpoint is not in `bitbucket-unofficial-sdk`, so
-  phase 1 needs a decision first: add it to the SDK, or record an exception
-  in the layering rule.
+  requires. `bitbucket-unofficial-sdk` 1.5.0 calls the internal endpoint as
+  `internal_pull_requests`, and `services/pull_requests.py` falls back to the
+  per-repository path when it fails.
 - **The client stays synchronous.** The TUI calls the synchronous client from
   Textual worker threads. The OAuth token provider renews a token with a
   blocking call, and the SDK rejects a provider that returns a coroutine.
