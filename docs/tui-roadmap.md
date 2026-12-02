@@ -86,7 +86,7 @@ Each phase is one minor release, as
 | ----- | ------------------------------------------------------------------------------------------------------------------- |
 | 1     | Delivered in `1.4.0`: `bitbucket tui`, the `tui` extra, the inbox, filters, refresh, settings, scope messages       |
 | 2     | Delivered in `1.5.0`: pull request detail, approve, request changes, merge, and the pull request's pipelines        |
-| 3     | Comment threads and tasks                                                                                           |
+| 3     | Delivered in `1.6.0`: comment threads and tasks                                                                     |
 | 4     | Custom pipelines: repository picker, branch, pipeline, variables, typed confirmation, and the view of the run       |
 
 ## Constraints
@@ -140,6 +140,22 @@ Each phase is one minor release, as
   shown are the 20 newest of the source branch (`target.branch`). Enter opens
   a run's steps, and Enter on a step its log. The filter was not checked
   against a live workspace.
+
+## Phase 3 decisions
+
+- **Keys.** In the pull request detail, `t` opens its comment threads and `T`
+  its tasks. In both, `n` adds, `e` edits, `s` resolves, `u` reopens and `d`
+  deletes after the word `delete` is typed; `r` replies to a thread.
+- **Threads.** A reply joins the thread of the comment its `parent` chain
+  starts from; a reply whose parent is not in the list starts its own. The
+  row shows the author, `path:line` (the new line, else the old one) and the
+  first line of the text. Enter expands a thread with replies.
+- **Ownership.** Edit and delete are offered, in the footer and as keys, only
+  on a comment whose author's UUID is the current user's (`GET /user`) and
+  that is not deleted.
+- **New threads.** `n` adds a general comment; an inline comment needs a file
+  and a line the TUI does not show, so `bitbucket pr comment create
+  --inline-path` stays the way to add one.
 
 The refresh settings live in the `[tui]` table of `config.toml`
 (`bitbucket config path` prints its location):

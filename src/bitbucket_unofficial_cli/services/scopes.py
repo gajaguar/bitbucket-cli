@@ -24,6 +24,18 @@ ACTION_SCOPES: Final = {
     "request changes": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
     "withdraw the change request": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
     "merge the pull request": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
+    "read the comments": "read:pullrequest:bitbucket (OAuth: pullrequest)",
+    "add the comment": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
+    "edit the comment": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
+    "delete the comment": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
+    "resolve the thread": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
+    "reopen the thread": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
+    "read the tasks": "read:pullrequest:bitbucket (OAuth: pullrequest)",
+    "add the task": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
+    "edit the task": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
+    "resolve the task": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
+    "reopen the task": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
+    "delete the task": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
     "read pipelines": "read:pipeline:bitbucket (OAuth: pipeline)",
 }
 

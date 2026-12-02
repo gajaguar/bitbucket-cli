@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from typing import TYPE_CHECKING
 from typing import Final
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
     from typer import Typer
     from typer.testing import CliRunner
 
+ME: Final = "{me}"
 ROWS: Final = [
     InboxRow("acme/widgets", 1, "Fix it", "Ann", 1, 0, 0, "SUCCESSFUL", draft=False, needs_my_review=True),
     InboxRow("acme/gadgets", 2, "Add it", "Bob", 0, 3, 1, "FAILED", draft=True, needs_my_review=False),
@@ -83,7 +85,7 @@ def _pilot(app: InboxApp, keys: list[str]) -> tuple[int, str]:
 
 
 def _app(loader: Callable[[Callable[[str], None]], list[InboxRow]]) -> InboxApp:
-    return InboxApp(loader, TuiSettings(refresh_interval=0, refresh_key=False), "acme", _repository)
+    return InboxApp(loader, TuiSettings(refresh_interval=0, refresh_key=False), "acme", _repository, lambda: ME)
 
 
 def _repository(full_name: str) -> RepositoryClient:
@@ -169,3 +171,52 @@ def test_a_pull_request_opens_its_detail_actions_and_step_log() -> None:
         "Merged pull request 2.",
     ]
     assert log == ["boom"]
+
+
+async def _threads(app: InboxApp) -> list[tuple[int, bool, bool]]:
+    seen = []
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await pilot.press("enter")
+        await _settle(app, pilot)
+        await pilot.press("t")
+        await _settle(app, pilot)
+        for keys in (["enter"], ["j"], ["s"]):
+            await pilot.press(*keys)
+            await _settle(app, pilot)
+            seen.append((
+                app.screen.query_one(DataTable).row_count,
+                app.screen.check_action("edit", ()) is True,
+                app.screen.check_action("delete", ()) is True,
+            ))
+        await pilot.press("n", *"hi", "enter")
+        await _settle(app, pilot)
+    return seen
+
+
+@respx.mock
+def test_threads_expand_offer_edit_on_mine_only_and_act() -> None:
+    # Arrange
+    prs = f"{REPOS}/gadgets/pullrequests/2"
+    respx.get(prs).mock(return_value=httpx.Response(200, json={"id": 2, "source": {"branch": {"name": "add"}}}))
+    respx.get(f"{prs}/mergeability/checks").mock(return_value=page([]))
+    respx.get(f"{REPOS}/gadgets/pipelines").mock(return_value=page([]))
+    comments = [
+        {"id": 1, "content": {"raw": "Why?"}, "user": {"uuid": "{ann}", "display_name": "Ann"}},
+        {"id": 2, "content": {"raw": "So"}, "user": {"uuid": ME, "display_name": "Me"}, "parent": {"id": 1}},
+    ]
+    respx.get(f"{prs}/comments").mock(return_value=page(comments))
+    resolve = respx.post(f"{prs}/comments/2/resolve").mock(return_value=httpx.Response(200, json={"id": 2}))
+    resolve_root = respx.post(f"{prs}/comments/1/resolve").mock(return_value=httpx.Response(200, json={"id": 1}))
+    create = respx.post(f"{prs}/comments").mock(return_value=httpx.Response(201, json={"id": 3}))
+    app = _app(lambda notify: ROWS[1:])
+    notes: list[str] = []
+    app.notify = lambda message, **options: notes.append(message)  # type: ignore[method-assign]
+    # Act
+    seen = asyncio.run(_threads(app))
+    # Assert
+    assert seen == [(2, False, False), (2, True, True), (2, True, True)]
+    assert resolve_root.called
+    assert not resolve.called
+    assert json.loads(create.calls.last.request.content) == {"content": {"raw": "hi"}}
+    assert notes == ["Thread resolved.", "Thread added."]

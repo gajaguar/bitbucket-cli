@@ -8,6 +8,7 @@ from bitbucket_unofficial_cli.runtime.errors import CliError
 from bitbucket_unofficial_cli.runtime.errors import handle_errors
 from bitbucket_unofficial_cli.runtime.exit_codes import ExitCode
 from bitbucket_unofficial_cli.services.inbox import load_inbox
+from bitbucket_unofficial_cli.services.pr_threads import current_user
 
 APP: Final = typer.Typer(help="Open the terminal interface (needs the `tui` extra).")
 # A 429 with Retry-After comes back at once, so the app shows the wait instead of a silent sleep.
@@ -40,4 +41,5 @@ def tui(ctx: typer.Context) -> None:
         workspace,
         # Inbox rows are keyed `workspace/slug`; the slug opens the repository.
         lambda full_name: client.workspace(workspace).repository(full_name.rpartition("/")[2]),
+        lambda: current_user(client),
     ).run()
