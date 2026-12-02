@@ -85,7 +85,7 @@ Each phase is one minor release, as
 | Phase | Delivers                                                                                                            |
 | ----- | ------------------------------------------------------------------------------------------------------------------- |
 | 1     | Delivered in `1.4.0`: `bitbucket tui`, the `tui` extra, the inbox, filters, refresh, settings, scope messages       |
-| 2     | Pull request detail: approve, request changes, merge, and the pipelines, steps and logs of the pull request         |
+| 2     | Delivered in `1.5.0`: pull request detail, approve, request changes, merge, and the pull request's pipelines        |
 | 3     | Comment threads and tasks                                                                                           |
 | 4     | Custom pipelines: repository picker, branch, pipeline, variables, typed confirmation, and the view of the run       |
 
@@ -124,6 +124,22 @@ Each phase is one minor release, as
 - **Keys.** `j`/`k` move, `/` focuses the text filter (repository, title or
   author), `?` shows the keys, `r` refreshes, and `m`, `b`, `t`, `d` toggle
   needs my review, successful builds, tasks resolved and exclude drafts.
+
+## Phase 2 decisions
+
+- **Detail.** Enter on an inbox row opens the pull request: title, branches,
+  description, reviewers with their state (`approved`, `changes_requested` or
+  `pending`) and the merge checks, above its pipelines.
+- **Keys.** `a` approves, `u` withdraws the approval, `c` requests changes,
+  `x` withdraws the request, `m` merges, `r` reloads and `escape` goes back.
+- **Merge.** `m` asks for the strategy and an optional message, then waits up
+  to 60 seconds through the SDK's `merge_and_wait`, which returns at once on
+  a `200` and polls the task on a `202`. `bitbucket pr merge --wait` shares
+  the same service.
+- **Pipelines.** The pipelines API has no pull request filter, so the runs
+  shown are the 20 newest of the source branch (`target.branch`). Enter opens
+  a run's steps, and Enter on a step its log. The filter was not checked
+  against a live workspace.
 
 The refresh settings live in the `[tui]` table of `config.toml`
 (`bitbucket config path` prints its location):
