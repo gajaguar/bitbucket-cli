@@ -28,7 +28,7 @@ def tui(ctx: typer.Context) -> None:
         # Imported here so the plain CLI never needs Textual.
         from bitbucket_unofficial_cli.tui.app import InboxApp  # ruff: ignore[import-outside-top-level]  # pylint: disable=gajaguar-no-inline-imports
     except ModuleNotFoundError as error:
-        if error.name != "textual":
+        if error.name not in {"textual", "yaml"}:
             raise
         message = "`bitbucket tui` needs the optional extra `tui`."
         raise CliError(message, exit_code=ExitCode.CONFIGURATION, hint=INSTALL_HINT) from error
@@ -38,8 +38,6 @@ def tui(ctx: typer.Context) -> None:
     InboxApp(
         lambda notify: load_inbox(client, workspace, notify=notify),
         settings,
-        workspace,
-        # Inbox rows are keyed `workspace/slug`; the slug opens the repository.
-        lambda full_name: client.workspace(workspace).repository(full_name.rpartition("/")[2]),
+        client.workspace(workspace),
         lambda: current_user(client),
     ).run()

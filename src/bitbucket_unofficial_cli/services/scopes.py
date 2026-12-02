@@ -37,6 +37,11 @@ ACTION_SCOPES: Final = {
     "reopen the task": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
     "delete the task": "write:pullrequest:bitbucket (OAuth: pullrequest:write)",
     "read pipelines": "read:pipeline:bitbucket (OAuth: pipeline)",
+    "list repositories": "read:repository:bitbucket (OAuth: repository)",
+    "list branches": "read:repository:bitbucket (OAuth: repository)",
+    "read the source": "read:repository:bitbucket (OAuth: repository)",
+    "run the pipeline": "write:pipeline:bitbucket (OAuth: pipeline:write)",
+    "stop the pipeline": "write:pipeline:bitbucket (OAuth: pipeline:write)",
 }
 
 

@@ -87,7 +87,7 @@ Each phase is one minor release, as
 | 1     | Delivered in `1.4.0`: `bitbucket tui`, the `tui` extra, the inbox, filters, refresh, settings, scope messages       |
 | 2     | Delivered in `1.5.0`: pull request detail, approve, request changes, merge, and the pull request's pipelines        |
 | 3     | Delivered in `1.6.0`: comment threads and tasks                                                                     |
-| 4     | Custom pipelines: repository picker, branch, pipeline, variables, typed confirmation, and the view of the run       |
+| 4     | Delivered in `1.7.0`: custom pipelines, repository and branch pickers, variables, confirmation, the run view        |
 
 ## Constraints
 
@@ -156,6 +156,21 @@ Each phase is one minor release, as
 - **New threads.** `n` adds a general comment; an inline comment needs a file
   and a line the TUI does not show, so `bitbucket pr comment create
   --inline-path` stays the way to add one.
+
+## Phase 4 decisions
+
+- **Keys.** `p` in the inbox starts the flow: a repository, a branch, then a
+  custom pipeline, each picked with Enter. On the run, `r` reloads its steps,
+  `s` stops it, and Enter on a step shows its log.
+- **Parsing.** `bitbucket-pipelines.yml` is read at the branch through the
+  SDK and parsed with PyYAML's `safe_load`, which resolves anchors, aliases
+  and `<<` merge keys. PyYAML is in the `tui` extra. A pipeline's variables
+  are the `variables` item before its steps: `name`, optional `default` and
+  optional `allowed-values`, which become a choice list.
+- **Confirmation.** The name must match exactly, after trimming spaces. The
+  check runs in the service before the request, so a wrong name sends
+  nothing.
+- **Variables.** The values are sent as plain, not secured, variables.
 
 The refresh settings live in the `[tui]` table of `config.toml`
 (`bitbucket config path` prints its location):

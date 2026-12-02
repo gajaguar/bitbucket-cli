@@ -33,6 +33,10 @@ use the `bitbucket-pull-requests` skill; for everything else, `bitbucket-cli`.
   an environment variable: `--variable-env NAME`, or `--secured-variable-env
   NAME` for a secured one.
 - Fields without a flag go through `--from-file FILE` (or `-`) as JSON.
+- `bitbucket tui` is an interactive terminal app for a person; MUST NOT run
+  it. When the user wants to pick a custom pipeline, fill its variables and
+  watch the run interactively, suggest they run it themselves and press `p`
+  (it needs the `tui` extra: `uv tool install 'bitbucket-unofficial-cli[tui]'`).
 
 ## Instructions
 
