@@ -100,6 +100,19 @@ def test_both_data_paths_build_the_same_inbox() -> None:
 
 
 @respx.mock
+def test_a_repeated_pull_request_is_listed_once() -> None:
+    # Arrange
+    respx.get(f"{BASE_URL}/user").mock(return_value=httpx.Response(200, json=USER_PAYLOAD))
+    respx.get(INTERNAL).mock(return_value=page([PULL_REQUEST, PULL_REQUEST]))
+    statuses = respx.get(STATUSES).mock(return_value=page([{"state": "FAILED"}]))
+    # Act
+    rows = load_inbox(_client(), "acme", notify=print)
+    # Assert
+    assert rows == [EXPECTED_ROW]
+    assert statuses.call_count == 1
+
+
+@respx.mock
 def test_a_refused_request_names_the_action_and_the_scope() -> None:
     # Arrange
     respx.get(f"{BASE_URL}/user").mock(return_value=httpx.Response(200, json=USER_PAYLOAD))

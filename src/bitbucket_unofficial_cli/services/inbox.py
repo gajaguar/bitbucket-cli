@@ -106,14 +106,15 @@ def load_inbox(client: BitbucketClient, workspace: str, *, notify: Callable[[str
     ws = client.workspace(workspace)
     with needing("list pull requests"):
         pull_requests = workspace_pull_requests(ws, notify=notify, q=inbox_query(me), fields=INBOX_FIELDS)
+    # The internal route can return the same pull request several times.
+    unique = {(row.repository, row.id): row for row in (inbox_row(item, me=me, build="") for item in pull_requests)}
     rows = []
-    for pull_request in pull_requests:
-        row = inbox_row(pull_request, me=me, build="")
+    for _, row in sorted(unique.items()):
         slug = row.repository.rpartition("/")[2]
         with needing("read build statuses"):
             statuses = ws.repository(slug).pull_requests.statuses(row.id).list()
             rows.append(replace(row, build=build_state(statuses)))
-    return sorted(rows, key=lambda row: (row.repository, row.id))
+    return rows
 
 
 __all__ = [
