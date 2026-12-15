@@ -15,12 +15,13 @@ if TYPE_CHECKING:
 
     from bitbucket import BitbucketClient
     from bitbucket.models.pull_request import PullRequest
+    from bitbucket.models.pull_request import PullRequestEndpoint
     from bitbucket.models.status import PullRequestStatus
 
 # Without these the internal route returns no repository to fetch statuses from, and no
 # participants to tell whether I already approved.
 INBOX_FIELDS: Final = (
-    "+values.destination.repository.full_name,+values.source.branch.name,+values.participants,"
+    "+values.destination.repository.full_name,+values.source.branch.name,+values.destination.branch.name,+values.participants,"
     "+values.reviewers,+values.draft,+values.comment_count,+values.task_count"
 )
 # Worst first: one failed build makes the pull request's build failed.
@@ -40,6 +41,9 @@ class InboxRow:
     build: str
     draft: bool
     needs_my_review: bool
+    source: str = ""
+    destination: str = ""
+    reviewers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +64,10 @@ def build_state(statuses: Iterable[PullRequestStatus]) -> str:
     return next((state for state in _BUILD_PRECEDENCE if state in states), SUCCESSFUL if states else "")
 
 
+def _branch(endpoint: PullRequestEndpoint | None) -> str:
+    return (endpoint.branch.name if endpoint and endpoint.branch else None) or ""
+
+
 # Done here because Bitbucket rejects `participants.approved` in `q`.
 def inbox_row(pull_request: PullRequest, *, me: str, build: str) -> InboxRow:
     participants = pull_request.participants or []
@@ -69,6 +77,7 @@ def inbox_row(pull_request: PullRequest, *, me: str, build: str) -> InboxRow:
     )
     destination = pull_request.destination
     repository = destination.repository if destination else None
+    source = pull_request.source
     return InboxRow(
         repository=str(repository.full_name) if repository else "",
         id=int(pull_request.id or 0),
@@ -80,6 +89,11 @@ def inbox_row(pull_request: PullRequest, *, me: str, build: str) -> InboxRow:
         build=build,
         draft=bool(pull_request.draft),
         needs_my_review=reviewer and not approved_by_me,
+        source=_branch(source),
+        destination=_branch(destination),
+        reviewers=tuple(
+            name for account in pull_request.reviewers or [] if (name := account.display_name or account.nickname)
+        ),
     )
 
 
