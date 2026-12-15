@@ -4,6 +4,9 @@ import asyncio
 import json
 import sys
 from dataclasses import replace
+from datetime import UTC
+from datetime import datetime
+from datetime import timedelta
 from typing import TYPE_CHECKING
 from typing import Final
 
@@ -15,7 +18,6 @@ from bitbucket import BitbucketClient
 from bitbucket import ClientOptions
 from bitbucket.errors import RateLimitError
 from textual.widgets import DataTable
-from textual.widgets import Input
 from textual.widgets import Log
 from textual.widgets import OptionList
 from textual.widgets import Static
@@ -24,6 +26,12 @@ from bitbucket_unofficial_cli.config.settings import TuiSettings
 from bitbucket_unofficial_cli.runtime.exit_codes import ExitCode
 from bitbucket_unofficial_cli.services.inbox import InboxRow
 from bitbucket_unofficial_cli.tui.app import InboxApp
+from bitbucket_unofficial_cli.tui.sections import age
+from bitbucket_unofficial_cli.tui.sections import ci_mark
+from bitbucket_unofficial_cli.tui.sections import header
+from bitbucket_unofficial_cli.tui.sections import initials
+from bitbucket_unofficial_cli.tui.sections import jump
+from bitbucket_unofficial_cli.tui.sections import reviewers
 from tests.conftest import BASE_URL
 from tests.conftest import USER_PAYLOAD
 from tests.unit.commands.support import REPOS
@@ -109,11 +117,11 @@ def test_the_inbox_filters_with_keys_and_text() -> None:
     # Arrange
     app = _app(lambda notify: ROWS)
     # Act
-    drafts_hidden = _pilot(app, ["d", "j", "k"])
+    drafts_hidden = _pilot(app, ["space", "f", "d", "j", "k"])
     by_text = _pilot(_app(lambda notify: ROWS), ["slash", "g", "a", "d", "enter"])
     # Assert
-    assert drafts_hidden == (1, "acme · 1 of 2 · exclude drafts")
-    assert by_text == (1, "acme · 1 of 2")
+    assert drafts_hidden == (4, "acme · 1 of 2 · exclude drafts")
+    assert by_text == (4, "acme · 1 of 2")
 
 
 def _rate_limited(notify: Callable[[str], None]) -> list[InboxRow]:
@@ -301,7 +309,7 @@ def _preview(app: InboxApp) -> str:
 
 
 def _filter(app: InboxApp) -> tuple[str, int]:
-    return app.query_one(Input).value, _panel(app)
+    return app.filters.text, _panel(app)
 
 
 def _borders(app: InboxApp) -> list[bool]:
@@ -347,7 +355,12 @@ def test_the_status_line_names_the_panel_and_the_filter() -> None:
     # Act
     status = asyncio.run(_steps(app, _status_line, "3", "slash", "g"))
     # Assert
-    assert status == [("LIST", "For you"), ("PREVIEW", "For you"), ("LIST", "For you"), ("LIST", "For you │ /g")]
+    assert status == [
+        ("LIST", "For you"),
+        ("PREVIEW", "For you"),
+        ("LIST", "For you │ /"),
+        ("LIST", "For you │ /g 1/2"),
+    ]
 
 
 def test_the_preview_shows_the_highlighted_row() -> None:
@@ -371,13 +384,13 @@ def test_recent_repos_list_each_repository_once() -> None:
     assert counts == [2]
 
 
-def test_the_filter_input_takes_the_navigation_keys() -> None:
+def test_the_search_mode_types_the_navigation_keys() -> None:
     # Arrange
     app = _app(lambda notify: ROWS)
     # Act
-    typed = asyncio.run(_steps(app, _filter, "slash", "h", "l", "2"))
+    typed = asyncio.run(_steps(app, _filter, "3", "slash", "h", "l", "2", "j", "k"))
     # Assert
-    assert typed == [("", 2), ("", 2), ("h", 2), ("hl", 2), ("hl2", 2)]
+    assert typed == [("", 2), ("", 3), ("", 2), ("h", 2), ("hl", 2), ("hl2", 2), ("hl2j", 2), ("hl2jk", 2)]
 
 
 @respx.mock
@@ -392,3 +405,234 @@ def test_the_inbox_keys_stay_on_the_inbox_under_a_pushed_screen() -> None:
     seen = asyncio.run(_steps(app, _screens, "enter", "1", "tab"))
     # Assert
     assert seen == [(1, 2), (2, 2), (2, 2), (2, 2)]
+
+
+@pytest.mark.parametrize(
+    ("updated", "expected"),
+    [
+        (None, ""),
+        (timedelta(seconds=59), "0m"),
+        (timedelta(minutes=59), "59m"),
+        (timedelta(hours=23), "23h"),
+        (timedelta(days=29), "29d"),
+        (timedelta(days=61), "2mo"),
+    ],
+)
+def test_the_age_uses_the_largest_unit_below_its_limit(updated: timedelta | None, expected: str) -> None:
+    # Arrange
+    now = datetime(2026, 12, 15, tzinfo=UTC)
+    # Act
+    shown = age(None if updated is None else now - updated, now)
+    # Assert
+    assert shown == expected
+
+
+@pytest.mark.parametrize(("name", "expected"), [("Ann Lee", "AL"), ("bob", "BO"), ("Ann Marie Lee", "AM")])
+def test_initials_take_two_letters_of_a_name(name: str, expected: str) -> None:
+    # Arrange
+    # Act
+    letters = initials(name)
+    # Assert
+    assert letters == expected
+
+
+def test_reviewers_show_initials_marked_by_their_review() -> None:
+    # Arrange
+    row = replace(
+        ROWS[0], reviewers=("Ann Lee", "Bob", "Cy Day"), reviewer_states=("approved", "changes_requested", "")
+    )
+    # Act
+    shown = reviewers(row)
+    # Assert
+    assert shown == "✓AL ~BO CD"
+
+
+@pytest.mark.parametrize(
+    ("build", "expected"),
+    [("SUCCESSFUL", "✓"), ("FAILED", "✗"), ("INPROGRESS", "…"), ("STOPPED", "■"), ("", "·")],
+)
+def test_the_ci_mark_shows_the_build_state(build: str, expected: str) -> None:
+    # Arrange
+    # Act
+    mark = ci_mark(build)
+    # Assert
+    assert mark == expected
+
+
+@pytest.mark.parametrize(("folded", "expected"), [(False, "▾ TO REVIEW · 4"), (True, "▸ TO REVIEW · 4")])
+def test_a_section_header_shows_its_fold_and_count(*, folded: bool, expected: str) -> None:
+    # Arrange
+    # Act
+    text = header("review", 4, folded=folded)
+    # Assert
+    assert text == expected
+
+
+@pytest.mark.parametrize(("current", "direction", "expected"), [(1, 1, 3), (3, 1, 1), (2, -1, 1), (1, -1, 3)])
+def test_a_match_jump_skips_headers_and_wraps(current: int, direction: int, expected: int) -> None:
+    # Arrange
+    keys = ["section:review", "acme/a#1", "section:yours", "acme/a#2"]
+    # Act
+    index = jump(keys, current, direction)
+    # Assert
+    assert index == expected
+
+
+REVIEW_TITLES: Final = (
+    "Review one",
+    "Review two",
+    "Review three",
+    "Retry transient failures",
+    "Review five",
+    "Review six",
+)
+PILOT_ROWS: Final = [
+    *(
+        replace(ROWS[0], repository="acme/widgets", id=number, title=title, draft=number == 12)
+        for number, title in zip(range(11, 17), REVIEW_TITLES, strict=True)
+    ),
+    replace(ROWS[0], repository="acme/widgets", id=21, title="Mine one", mine=True),
+    replace(ROWS[0], repository="acme/widgets", id=22, title="Mine two", mine=True),
+    replace(ROWS[0], repository="acme/widgets", id=31, title="Closed one", state="MERGED"),
+    replace(ROWS[0], repository="acme/widgets", id=32, title="Closed two", state="MERGED"),
+]
+
+
+def _cursor(app: InboxApp) -> str:
+    return app.keys[app.screen_stack[0].query_one("#inbox", DataTable).cursor_row]
+
+
+def _rows(app: InboxApp) -> tuple[str, int]:
+    return _cursor(app), len(app.keys)
+
+
+def _search_state(app: InboxApp) -> tuple[bool, int, str, str]:
+    return app.typing, _panel(app), _cursor(app), app.filters.text
+
+
+def _draft_filter(app: InboxApp) -> tuple[bool, int]:
+    return app.filters.exclude_drafts, len(app.keys)
+
+
+def _detail(app: InboxApp) -> tuple[int, str]:
+    return len(app.screen_stack), str(app.screen.query_one("#detail", Static).render())
+
+
+async def _pressed[T](app: InboxApp, read: Callable[[InboxApp], T], *sequences: str) -> list[T]:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        seen = []
+        for sequence in sequences:
+            await pilot.press(*sequence.split())
+            await _settle(app, pilot)
+            seen.append(read(app))
+        return seen
+
+
+def test_slash_from_a_row_opens_the_search_and_escape_returns_to_that_row() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, _search_state, "j j j j", "slash", "escape"))
+    # Assert
+    row = "acme/widgets#15"
+    assert seen == [(False, 2, row, ""), (True, 2, row, ""), (False, 2, row, "")]
+
+
+def test_enter_keeps_the_search_text_and_lands_on_the_first_match_when_the_origin_row_is_gone() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, _search_state, "j j j j", "slash", "r e t r y", "enter"))
+    # Assert
+    assert seen == [
+        (False, 2, "acme/widgets#15", ""),
+        (True, 2, "acme/widgets#15", ""),
+        (True, 2, "acme/widgets#14", "retry"),
+        (False, 2, "acme/widgets#14", "retry"),
+    ]
+
+
+def test_n_and_n_move_between_the_matches_and_wrap() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, _cursor, "slash", "r e v i e w", "enter", "n", "n", "n", "n", "n", "N"))
+    # Assert
+    rows = [f"acme/widgets#{number}" for number in (11, 12, 13, 15, 16)]
+    assert seen == [rows[0], rows[0], rows[0], *rows[1:], rows[0], rows[-1]]
+
+
+def test_n_without_search_text_does_nothing() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, _cursor, "n", "N"))
+    # Assert
+    assert seen == ["acme/widgets#11"] * 2
+
+
+def test_za_folds_and_unfolds_the_section_under_the_cursor() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, _rows, "z a", "z a"))
+    # Assert
+    assert seen == [("section:review", 5), ("section:review", 11)]
+
+
+def test_za_on_the_closed_header_shows_its_rows() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, _rows, "j j j j j j j j j", "z a", "j"))
+    # Assert
+    assert seen == [("section:closed", 11), ("section:closed", 13), ("acme/widgets#31", 13)]
+
+
+@respx.mock
+def test_enter_opens_the_detail_of_a_row_of_each_section() -> None:
+    # Arrange
+    titles = {11: "Review one", 21: "Mine one", 31: "Closed one"}
+    for number, title in titles.items():
+        prs = f"{REPOS}/widgets/pullrequests/{number}"
+        pull_request = {"id": number, "title": title, "state": "OPEN", "source": {"branch": {"name": "add"}}}
+        respx.get(prs).mock(return_value=httpx.Response(200, json=pull_request))
+        respx.get(f"{prs}/mergeability/checks").mock(return_value=page([]))
+    respx.get(f"{REPOS}/widgets/pipelines").mock(return_value=page([]))
+    paths = {11: "", 21: "j j j j j j j", 31: "j j j j j j j j j z a j"}
+    # Act
+    opened = {
+        number: asyncio.run(_pressed(_app(lambda notify: PILOT_ROWS), _detail, f"{path} enter".strip()))[-1]
+        for number, path in paths.items()
+    }
+    # Assert
+    assert [stack for stack, _text in opened.values()] == [2, 2, 2]
+    assert all(titles[number] in text for number, (_stack, text) in opened.items())
+
+
+def test_slash_from_another_panel_focuses_the_inbox_and_types() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, _search_state, "3", "slash"))
+    # Assert
+    assert seen == [(False, 3, "acme/widgets#11", ""), (True, 2, "acme/widgets#11", "")]
+
+
+def test_space_f_d_excludes_drafts_and_a_bare_d_does_nothing() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, _draft_filter, "space f", "d", "d"))
+    # Assert
+    assert seen == [(False, 11), (True, 10), (True, 10)]
+
+
+def test_a_control_key_still_quits_during_a_search() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, lambda app: (app.typing, app._exit), "slash", "ctrl+q"))  # ruff: ignore[private-member-access]
+    # Assert
+    assert seen == [(True, False), (True, True)]

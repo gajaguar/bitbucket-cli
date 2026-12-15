@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import fields
 from dataclasses import replace
+from datetime import UTC
+from datetime import datetime
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import ClassVar
@@ -11,6 +13,7 @@ from typing import override
 from bitbucket.errors import BitbucketError
 from bitbucket.errors import RateLimitError
 from rich.text import Text
+from textual import events
 from textual import on
 from textual import work
 from textual.app import App
@@ -21,7 +24,6 @@ from textual.containers import VerticalScroll
 from textual.widgets import DataTable
 from textual.widgets import Footer
 from textual.widgets import Header
-from textual.widgets import Input
 from textual.widgets import OptionList
 from textual.widgets import Static
 
@@ -29,9 +31,21 @@ from bitbucket_unofficial_cli.runtime.errors import CliError
 from bitbucket_unofficial_cli.runtime.errors import describe
 from bitbucket_unofficial_cli.services.inbox import InboxFilters
 from bitbucket_unofficial_cli.services.inbox import apply_filters
+from bitbucket_unofficial_cli.services.inbox import section
 from bitbucket_unofficial_cli.tui.detail import PullRequestScreen
 from bitbucket_unofficial_cli.tui.i18n import _
 from bitbucket_unofficial_cli.tui.pipelines import RepositoriesScreen
+from bitbucket_unofficial_cli.tui.sections import COLUMNS
+from bitbucket_unofficial_cli.tui.sections import FILTER_KEYS
+from bitbucket_unofficial_cli.tui.sections import FOLDED
+from bitbucket_unofficial_cli.tui.sections import HEADER
+from bitbucket_unofficial_cli.tui.sections import HINTS
+from bitbucket_unofficial_cli.tui.sections import PREFIXES
+from bitbucket_unofficial_cli.tui.sections import filter_line
+from bitbucket_unofficial_cli.tui.sections import jump
+from bitbucket_unofficial_cli.tui.sections import layout
+from bitbucket_unofficial_cli.tui.sections import position
+from bitbucket_unofficial_cli.tui.sections import row_key
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -46,28 +60,9 @@ if TYPE_CHECKING:
 type InboxLoader = Callable[[Callable[[str], None]], list[InboxRow]]  # pylint: disable=gajaguar-module-const-naming
 type AccountLoader = Callable[[], str]  # pylint: disable=gajaguar-module-const-naming
 
-COLUMNS: Final = ("Repository", "ID", "Title", "Author", "Approvals", "Comments", "Tasks", "Build", "Draft")
 # A cap, so a long Retry-After cannot leave the inbox stale for hours.
 MAX_RATE_LIMIT_WAIT: Final = 300.0
 PANELS: Final = (("#nav", _("NAV")), ("#inbox", _("LIST")), ("#preview-scroll", _("PREVIEW")), ("#repos", _("REPOS")))
-
-
-def _cells(row: InboxRow) -> tuple[str, ...]:
-    return (
-        row.repository,
-        str(row.id),
-        row.title,
-        row.author,
-        str(row.approvals),
-        str(row.comments),
-        str(row.tasks),
-        row.build,
-        _("draft") if row.draft else "",
-    )
-
-
-def _key(row: InboxRow) -> str:
-    return f"{row.repository}#{row.id}"
 
 
 def _preview(row: InboxRow) -> str:
@@ -98,6 +93,7 @@ class InboxApp(App[None]):
     .panel { border: round $panel-lighten-2; border-title-color: $text-muted; }
     .panel:focus-within { border: round $success; border-title-color: $success; }
     .panel OptionList, .panel OptionList:focus { border: none; }
+    #filters { height: 1; padding: 0 1; }
     #statusline { height: 1; background: $panel; }
     #status-panel { width: auto; padding: 0 1; background: $success; color: $background; text-style: bold; }
     #status { width: 1fr; padding: 0 1; }
@@ -106,13 +102,11 @@ class InboxApp(App[None]):
     BINDINGS: ClassVar = [
         Binding("j", "cursor_down", _("Down"), show=False),
         Binding("k", "cursor_up", _("Up"), show=False),
-        Binding("slash", "filter", _("Filter")),
+        Binding("slash", "search", _("Search")),
+        Binding("n", "match(1)", _("Next match"), show=False),
+        Binding("N", "match(-1)", _("Previous match"), show=False),
         Binding("question_mark", "show_help_panel", _("Keys")),
         Binding("r", "refresh", _("Refresh")),
-        Binding("m", "toggle_filter('needs_my_review')", _("Needs my review")),
-        Binding("b", "toggle_filter('successful_builds')", _("Builds passed")),
-        Binding("t", "toggle_filter('tasks_resolved')", _("Tasks resolved")),
-        Binding("d", "toggle_filter('exclude_drafts')", _("No drafts")),
         Binding("p", "pipelines", _("Run pipeline")),
         Binding("q", "quit", _("Quit")),
         *(Binding(str(number), f"focus_panel({number})", _("Focus panel"), show=False) for number in range(1, 5)),
@@ -137,6 +131,11 @@ class InboxApp(App[None]):
         self.workspace = workspace
         self.rows: list[InboxRow] = []
         self.filters = InboxFilters()
+        self.folded = set(FOLDED)
+        self.keys: list[str] = []
+        self.prefix = ""
+        self.typing = False
+        self.origin: str | None = None
 
     @override
     def compose(self) -> ComposeResult:
@@ -152,7 +151,7 @@ class InboxApp(App[None]):
             with Vertical():
                 with Vertical(classes="panel", id="panel-2") as inbox:
                     inbox.border_title = Text(_("[2] Pull requests · For you"))
-                    yield Input(placeholder=_("Filter by repository, title or author"))
+                    yield Static(filter_line(self.filters), id="filters")
                     yield DataTable(id="inbox", cursor_type="row", zebra_stripes=True)
                 with Vertical(classes="panel", id="panel-3") as preview:
                     preview.border_title = Text(_("[3] Preview"))
@@ -180,22 +179,39 @@ class InboxApp(App[None]):
             return False
         return action != "refresh" or self.settings.refresh_key
 
+    # Before the bindings, so that a search types every key and a pending prefix swallows the next one.
+    @override
+    async def on_event(self, event: events.Event) -> None:
+        if (
+            isinstance(event, events.Key)
+            and not event.is_forwarded
+            and len(self.screen_stack) == 1
+            and self._captured(event)
+        ):
+            self._show_status()
+            return
+        await super().on_event(event)
+
     def action_cursor_down(self) -> None:
         self.query_one(DataTable).action_cursor_down()
 
     def action_cursor_up(self) -> None:
         self.query_one(DataTable).action_cursor_up()
 
-    def action_filter(self) -> None:
-        self.query_one(Input).focus()
+    def action_search(self) -> None:
+        self.query_one("#inbox", DataTable).focus()
+        self.origin = self._cursor_key()
+        self.typing = True
+        self._search("")
+
+    def action_match(self, direction: int) -> None:
+        table = self.query_one("#inbox", DataTable)
+        index = jump(self.keys, table.cursor_row, direction) if self.filters.text else None
+        if index is not None:
+            table.move_cursor(row=index)
 
     def action_refresh(self) -> None:
         self.load()
-
-    def action_toggle_filter(self, name: str) -> None:
-        changes: dict[str, Any] = {name: not getattr(self.filters, name)}
-        self.filters = replace(self.filters, **changes)
-        self.show_rows()
 
     def action_pipelines(self) -> None:
         self.push_screen(RepositoriesScreen(self.workspace))
@@ -209,52 +225,108 @@ class InboxApp(App[None]):
     def on_descendant_focus(self) -> None:
         self._show_status()
 
-    def on_input_changed(self, event: Input.Changed) -> None:
-        self.filters = replace(self.filters, text=event.value)
-        self.show_rows()
-        self._show_status()
-
-    def on_input_submitted(self) -> None:
-        self.query_one(DataTable).focus()
-
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        key = str(event.row_key.value)
+        if key.startswith(HEADER):
+            return
         # Inbox rows are keyed `workspace/slug#id`; the slug opens the repository.
-        full_name, pr_id = str(event.row_key.value).rsplit("#", 1)
+        full_name, pr_id = key.rsplit("#", 1)
         repository = self.workspace.repository(full_name.rpartition("/")[2])
         self.push_screen(PullRequestScreen(repository, int(pr_id), self.account))
+
+    def _captured(self, event: events.Key) -> bool:
+        if self.typing and not event.key.startswith("ctrl+"):
+            self._type(event)
+            return True
+        if self.typing:
+            return False
+        pending, self.prefix = self.prefix, ""
+        sequence = f"{pending} {event.key}".strip()
+        if sequence in PREFIXES:
+            self.prefix = sequence
+        elif pending == "space f" and event.key in FILTER_KEYS:
+            self._toggle_filter(FILTER_KEYS[event.key])
+        elif sequence == "z a":
+            self._fold()
+        elif event.key == "escape" and self.filters.text:
+            self._search("")
+        else:
+            return bool(pending)
+        return True
+
+    def _type(self, event: events.Key) -> None:
+        text = self.filters.text
+        if event.key in {"enter", "escape"}:
+            self.typing = False
+            self._search(text if event.key == "enter" else "", self.origin)
+        elif event.key == "backspace":
+            self._search(text[:-1])
+        elif event.is_printable and event.character:
+            self._search(text + event.character)
+
+    def _search(self, text: str, target: str | None = None) -> None:
+        self.filters = replace(self.filters, text=text)
+        self.show_rows(target)
+
+    def _toggle_filter(self, name: str) -> None:
+        changes: dict[str, Any] = {name: not getattr(self.filters, name)}
+        self.filters = replace(self.filters, **changes)
+        self.show_rows()
+
+    def _fold(self) -> None:
+        key = self._cursor_key()
+        if key is None:
+            return
+        row = next((row for row in self.rows if row_key(row) == key), None)
+        name = section(row) if row else key.removeprefix(HEADER)
+        self.folded ^= {name}
+        self.show_rows(HEADER + name)
+
+    def _cursor_key(self) -> str | None:
+        cursor = self.screen_stack[0].query_one("#inbox", DataTable).cursor_row
+        return self.keys[cursor] if 0 <= cursor < len(self.keys) else None
 
     # The selector keeps out the tables of pushed screens, which do not all stop this message.
     @on(DataTable.RowHighlighted, "#inbox")
     def _show_preview(self) -> None:
-        base = self.screen_stack[0]
-        table = base.query_one("#inbox", DataTable)
-        row = None
-        if table.row_count:
-            key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
-            row = next((row for row in self.rows if _key(row) == key), None)
-        base.query_one("#preview", Static).update(_preview(row) if row else "")
+        key = self._cursor_key()
+        row = next((row for row in self.rows if row_key(row) == key), None)
+        self.screen_stack[0].query_one("#preview", Static).update(_preview(row) if row else "")
+        self._show_status()
 
     def _show_status(self) -> None:
         base = self.screen_stack[0]
         panel = _panel_of(base.focused)
         base.query_one("#status-panel", Static).update(PANELS[panel - 1][1] if panel else "")
         text = self.filters.text
-        base.query_one("#status", Static).update(_status([_("For you"), f"/{text}" if text else ""]))
+        search = f"/{text}" if self.typing or text else ""
+        if text:
+            search += " {}/{}".format(*position(self.keys, base.query_one("#inbox", DataTable).cursor_row))
+        base.query_one("#status", Static).update(_status([_("For you"), HINTS.get(self.prefix) or search]))
 
-    def show_rows(self) -> None:
+    def show_rows(self, target: str | None = None) -> None:
         # The inbox screen, not the active one: a refresh can finish while a pull request is open.
-        table = self.screen_stack[0].query_one("#inbox", DataTable)
+        base = self.screen_stack[0]
+        table = base.query_one("#inbox", DataTable)
+        target = target or self._cursor_key()
         table.clear()
-        shown = apply_filters(self.rows, self.filters)
-        for row in shown:
-            table.add_row(*_cells(row), key=_key(row))
+        entries = layout(self.rows, self.filters, self.folded, datetime.now(UTC))
+        self.keys = [key for key, _cells in entries]
+        for key, cells in entries:
+            table.add_row(*cells, key=key)
+        if target not in self.keys:
+            target = next((key for key in self.keys if not key.startswith(HEADER)), None)
+        if target is not None:
+            table.move_cursor(row=self.keys.index(target))
         active = [
             _(field.name.replace("_", " "))
             for field in fields(self.filters)
             if getattr(self.filters, field.name) is True
         ]
-        counts = _("{shown} of {total}").format(shown=len(shown), total=len(self.rows))
+        shown = len(apply_filters(self.rows, self.filters))
+        counts = _("{shown} of {total}").format(shown=shown, total=len(self.rows))
         self.sub_title = " · ".join([str(self.workspace.slug), counts, *active])
+        base.query_one("#filters", Static).update(filter_line(self.filters))
         self._show_preview()
 
     def loaded(self, rows: list[InboxRow]) -> None:
@@ -283,7 +355,6 @@ class InboxApp(App[None]):
 
 
 __all__ = [
-    "COLUMNS",
     "MAX_RATE_LIMIT_WAIT",
     "PANELS",
     "AccountLoader",
