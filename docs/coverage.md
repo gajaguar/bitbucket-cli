@@ -99,6 +99,7 @@ Every row is `done` as of `1.0.0`. The notation is:
 | `variables`, `schedules`, `known_hosts`, `ssh_key_pair`, `caches`, `runners` | `bitbucket pipeline variable`, `schedule`, `known-host`, `ssh-key`, `cache`, `runner`                 | 0.6.0   | done   |
 | `ws.pipelines_config` variables, runners, OIDC configuration and keys        | `bitbucket pipeline variable`, `runner` without `--repo`; `workspace oidc-configuration`, `oidc-keys` | 0.6.0   | done   |
 | `repositories`, `refs.branches`, `source.read`, `pipelines` create and stop  | `bitbucket tui` (run a custom pipeline, `p` in the inbox)                                             | 1.7.0   | done   |
+| none (data the inbox already loads, plus `destination.branch.name`)          | `bitbucket tui` (four numbered panels, focus keys, status line)                                       | 1.8.0   | done   |
 | `repo.environments` CRUD, `variables(env)`                                   | `bitbucket environment`, `environment variable`                                                       | 0.7.0   | done   |
 | `repo.deployments` get, list                                                 | `bitbucket deployment`                                                                                | 0.7.0   | done   |
 

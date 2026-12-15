@@ -2,6 +2,11 @@
 
 ## 2026-12-15
 
+* **Change**: [`tui-roadmap.md`](tui-roadmap.md) marks phase 5 delivered in
+  `1.8.0` and records its decisions: the theme, the focus keys, Tab on pushed
+  screens, the four panels, the status line and the strings.
+* **Change**: [`coverage.md`](coverage.md) adds the 1.8.0 `bitbucket tui` row:
+  four numbered panels, focus keys and status line.
 * **Change**: [`tui-roadmap.md`](tui-roadmap.md) adds phases 5 to 8, the
   redesign of `bitbucket tui` up to its MVP, and records the redesign
   decisions: the panels, focus, search, which-key, palette, history, theme
