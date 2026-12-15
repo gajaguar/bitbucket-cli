@@ -2,6 +2,8 @@
 
 ## 2026-12-15
 
+* **Change**: [`tui-roadmap.md`](tui-roadmap.md) records that the internal
+  route honors `sort`, checked read-only against a live workspace.
 * **Change**: [`tui-roadmap.md`](tui-roadmap.md) marks phase 6 delivered in
   `1.9.0` and records its decisions: the sections, folding, the recently closed
   query, the search mode and the `Space f` filters.
