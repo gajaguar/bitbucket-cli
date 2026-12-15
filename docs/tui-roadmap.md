@@ -225,8 +225,9 @@ languages.
   sent through `internal_pull_requests` with `sort="-updated_on"`: the newest
   20, with no build statuses. The SDK needed no change, so its floor stays
   1.5.0. This is the internal route only: when it fails, the section is empty
-  and a notice says so. The `sort` parameter on the internal route was not
-  checked against a live workspace.
+  and a notice says so. A read-only check on 2026-12-15 showed that the
+  internal route honors `sort`: `-updated_on` returned the newest first and
+  `updated_on` the oldest first.
 - **Search.** `/` is a mode handled before the bindings, so every key types
   (`h`, `l`, `j`, `k`, digits and space) and the focus stays on the table. The
   text matches repository, title and author. Enter keeps the text and returns
