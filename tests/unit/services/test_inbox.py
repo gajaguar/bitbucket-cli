@@ -8,6 +8,7 @@ import respx
 from bitbucket import NO_RETRY
 from bitbucket import BitbucketClient
 from bitbucket import ClientOptions
+from bitbucket.models.pull_request import PullRequest
 from bitbucket.models.status import PullRequestStatus
 
 from bitbucket_unofficial_cli.runtime.errors import CliError
@@ -18,6 +19,7 @@ from bitbucket_unofficial_cli.services.inbox import InboxRow
 from bitbucket_unofficial_cli.services.inbox import apply_filters
 from bitbucket_unofficial_cli.services.inbox import build_state
 from bitbucket_unofficial_cli.services.inbox import inbox_query
+from bitbucket_unofficial_cli.services.inbox import inbox_row
 from bitbucket_unofficial_cli.services.inbox import load_inbox
 from bitbucket_unofficial_cli.services.pull_requests import FALLBACK_NOTICE
 from tests.conftest import BASE_URL
@@ -76,6 +78,29 @@ def _row(**changes: object) -> InboxRow:
         "needs_my_review": False,
     }
     return InboxRow(**{**values, **changes})  # type: ignore[arg-type]
+
+
+def test_a_row_carries_the_branches_and_reviewer_names() -> None:
+    # Arrange
+    payload = {
+        **PULL_REQUEST,
+        "source": {"branch": {"name": "feat/x"}},
+        "destination": {"branch": {"name": "main"}, "repository": {"full_name": "acme/widgets"}},
+        "reviewers": [{"uuid": ME, "display_name": "Bob"}, {"uuid": OTHER, "nickname": "cy"}, {"uuid": OTHER}],
+    }
+    # Act
+    row = inbox_row(PullRequest.model_validate(payload), me=ME, build="")
+    # Assert
+    assert (row.source, row.destination, row.reviewers) == ("feat/x", "main", ("Bob", "cy"))
+
+
+def test_a_row_without_branches_or_reviewers_uses_the_defaults() -> None:
+    # Arrange
+    payload = {"id": 7, "title": "Fix it"}
+    # Act
+    row = inbox_row(PullRequest.model_validate(payload), me=ME, build="")
+    # Assert
+    assert (row.source, row.destination, row.reviewers) == ("", "", ())
 
 
 @respx.mock

@@ -22,6 +22,7 @@ from bitbucket_unofficial_cli.services.scopes import needing
 from bitbucket_unofficial_cli.tui.detail import BitbucketScreen
 from bitbucket_unofficial_cli.tui.detail import StepsScreen
 from bitbucket_unofficial_cli.tui.detail import TextScreen
+from bitbucket_unofficial_cli.tui.i18n import _
 
 if TYPE_CHECKING:
     from bitbucket.models.pipeline import Pipeline
@@ -44,7 +45,7 @@ class PickerScreen(BitbucketScreen):
 
     def on_mount(self) -> None:
         self.sub_title = self.TITLE_TEXT
-        self.query_one(DataTable).add_columns("Name")
+        self.query_one(DataTable).add_columns(_("Name"))
         self.query_one(DataTable).focus()
         self.fetch(self.load, self.show)
 
@@ -65,7 +66,7 @@ class PickerScreen(BitbucketScreen):
 
 
 class RepositoriesScreen(PickerScreen):
-    TITLE_TEXT: ClassVar = "Run a custom pipeline: pick a repository"
+    TITLE_TEXT: ClassVar = _("Run a custom pipeline: pick a repository")
 
     def __init__(self, workspace: WorkspaceClient) -> None:
         super().__init__()
@@ -82,7 +83,7 @@ class RepositoriesScreen(PickerScreen):
 
 
 class BranchesScreen(PickerScreen):
-    TITLE_TEXT: ClassVar = "Run a custom pipeline: pick a branch"
+    TITLE_TEXT: ClassVar = _("Run a custom pipeline: pick a branch")
 
     def __init__(self, repository: RepositoryClient) -> None:
         super().__init__()
@@ -98,7 +99,7 @@ class BranchesScreen(PickerScreen):
 
 
 class CustomPipelinesScreen(PickerScreen):
-    TITLE_TEXT: ClassVar = "Run a custom pipeline: pick the pipeline"
+    TITLE_TEXT: ClassVar = _("Run a custom pipeline: pick the pipeline")
 
     def __init__(self, repository: RepositoryClient, branch: str) -> None:
         super().__init__()
@@ -110,7 +111,7 @@ class CustomPipelinesScreen(PickerScreen):
     def load(self) -> list[str]:
         self.pipelines = {pipeline.name: pipeline for pipeline in load_custom_pipelines(self.repository, self.branch)}
         if not self.pipelines:
-            self.notify(f"{self.branch} declares no custom pipeline.", severity="warning")
+            self.notify(_("{branch} declares no custom pipeline.").format(branch=self.branch), severity="warning")
         return list(self.pipelines)
 
     @override
@@ -131,17 +132,20 @@ class CustomPipelinesScreen(PickerScreen):
             if text is not None:
                 self.fetch(lambda: run_custom_pipeline(self.repository, self.branch, name, values, text), self.started)
 
-        self.app.push_screen(TextScreen(f"Type {name} and press Enter to run it on {self.branch}"), typed)
+        self.app.push_screen(
+            TextScreen(_("Type {name} and press Enter to run it on {branch}").format(name=name, branch=self.branch)),
+            typed,
+        )
 
     def started(self, pipeline: Pipeline) -> None:
-        self.notify(f"Started pipeline {pipeline.build_number}.")
+        self.notify(_("Started pipeline {build_number}.").format(build_number=pipeline.build_number))
         self.app.push_screen(RunScreen(self.repository, str(pipeline.uuid)))
 
 
 class VariablesScreen(ModalScreen[dict[str, str] | None]):
     BINDINGS: ClassVar = [
-        Binding("escape", "cancel", "Cancel"),
-        Binding("ctrl+s", "submit", "Continue"),
+        Binding("escape", "cancel", _("Cancel")),
+        Binding("ctrl+s", "submit", _("Continue")),
     ]
 
     def __init__(self, variables: list[Variable]) -> None:
@@ -159,7 +163,7 @@ class VariablesScreen(ModalScreen[dict[str, str] | None]):
 
     @override
     def compose(self) -> ComposeResult:
-        yield Static("Pipeline variables; Enter in a text field or Ctrl+S continues, Escape cancels")
+        yield Static(_("Pipeline variables; Enter in a text field or Ctrl+S continues, Escape cancels"))
         for variable, widget in zip(self.variables, self.fields, strict=True):
             yield Static(variable.name)
             yield widget
@@ -184,15 +188,16 @@ class VariablesScreen(ModalScreen[dict[str, str] | None]):
 
 class RunScreen(StepsScreen):
     BINDINGS: ClassVar = [
-        Binding("r", "reload", "Reload"),
-        Binding("s", "stop", "Stop"),
+        Binding("r", "reload", _("Reload")),
+        Binding("s", "stop", _("Stop")),
     ]
 
     def action_stop(self) -> None:
         self.fetch(lambda: stop_pipeline(self.repository, self.pipeline), self.stopped)
 
-    def stopped(self, _: None) -> None:
-        self.notify("Stop requested.")
+    def stopped(self, result: None) -> None:
+        del result
+        self.notify(_("Stop requested."))
         self.action_reload()
 
 

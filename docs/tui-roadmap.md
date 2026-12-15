@@ -88,7 +88,7 @@ Each phase is one minor release, as
 | 2     | Delivered in `1.5.0`: pull request detail, approve, request changes, merge, and the pull request's pipelines        |
 | 3     | Delivered in `1.6.0`: comment threads and tasks                                                                     |
 | 4     | Delivered in `1.7.0`: custom pipelines, repository and branch pickers, variables, confirmation, the run view        |
-| 5     | Redesign shell: gruvbox theme, `_()` strings, panels `[1]`–`[4]` with their focus keys, the status line             |
+| 5     | Delivered in `1.8.0`: gruvbox theme, `_()` strings, panels `[1]`-`[4]` with their focus keys, the status line       |
 | 6     | Inbox in panel `[2]`: To review, Yours and Recently closed sections, filters under `Space f`, `/` as a mode         |
 | 7     | Preview in panel `[3]`: Summary, Threads, Tasks and CI tabs, full screen on Enter, review keys from the list        |
 | 8     | MVP of the redesign: which-key menu on `Space`, the `:` palette, `Ctrl+O` and `Ctrl+I` history, `?` help            |
@@ -181,6 +181,31 @@ languages.
   check runs in the service before the request, so a wrong name sends
   nothing.
 - **Variables.** The values are sent as plain, not secured, variables.
+
+## Phase 5 decisions
+
+- **Theme.** `gruvbox` is set in `on_mount`; the CSS uses theme variables only
+  (`$panel-lighten-2`, `$success`), so the focused panel's green border follows
+  the theme.
+- **Focus keys.** `1`-`4` focus a panel; `l` and Tab go to the next one, `h`
+  and Shift+Tab to the previous one, cyclic 1-2-3-4-1. Typing `h`, `l` or a
+  digit in the filter input still types.
+- **Tab on pushed screens.** The inbox's `check_action` now lets `focus_next`
+  and `focus_previous` through, because the Screen binds Tab to
+  `app.focus_next` and the old rule blocked it on every pushed screen (merge
+  and variables dialogs included).
+- **Panels.** `[1]` holds one entry, "For you"; `[2]` hosts the inbox table and
+  its filter input; `[3]` shows title, branches, author, repository and
+  reviewers of the highlighted row, from data the inbox already loads
+  (`InboxRow` gained `source`, `destination` and `reviewers`, and the query
+  also asks for `destination.branch.name`); `[4]` lists the distinct
+  repositories of the loaded rows.
+- **Status line.** Three segments: the focused panel (`NAV`, `LIST`, `PREVIEW`,
+  `REPOS`), the view and the active text filter joined by a separator, and the
+  workspace on the right; phase 8 adds its history to the middle segment.
+- **Strings.** `tui/i18n.py` exports `_` from the standard library's `gettext`
+  with `fallback=True`; the confirmation word `delete` and key names are not
+  translated.
 
 ## Redesign decisions
 

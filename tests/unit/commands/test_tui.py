@@ -3,17 +3,21 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from dataclasses import replace
 from typing import TYPE_CHECKING
 from typing import Final
 
 import httpx
+import pytest
 import respx
 from bitbucket import NO_RETRY
 from bitbucket import BitbucketClient
 from bitbucket import ClientOptions
 from bitbucket.errors import RateLimitError
 from textual.widgets import DataTable
+from textual.widgets import Input
 from textual.widgets import Log
+from textual.widgets import OptionList
 from textual.widgets import Static
 
 from bitbucket_unofficial_cli.config.settings import TuiSettings
@@ -29,7 +33,6 @@ from tests.unit.commands.support import run
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    import pytest
     from bitbucket.workspace import WorkspaceClient
     from textual.pilot import Pilot
     from typer import Typer
@@ -39,6 +42,10 @@ ME: Final = "{me}"
 ROWS: Final = [
     InboxRow("acme/widgets", 1, "Fix it", "Ann", 1, 0, 0, "SUCCESSFUL", draft=False, needs_my_review=True),
     InboxRow("acme/gadgets", 2, "Add it", "Bob", 0, 3, 1, "FAILED", draft=True, needs_my_review=False),
+]
+BRANCHED: Final = [
+    replace(ROWS[0], source="feat/x", destination="main", reviewers=("Ann", "Bob")),
+    replace(ROWS[1], id=3, source="fix/y", destination="dev"),
 ]
 
 
@@ -267,3 +274,121 @@ def test_a_custom_pipeline_runs_only_after_its_name_is_typed() -> None:
         "Started pipeline 5.",
         "Stop requested.",
     ]
+
+
+async def _steps[T](app: InboxApp, read: Callable[[InboxApp], T], *keys: str) -> list[T]:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        seen = [read(app)]
+        for key in keys:
+            await pilot.press(key)
+            await _settle(app, pilot)
+            seen.append(read(app))
+        return seen
+
+
+def _panel(app: InboxApp) -> int:
+    panels = [node for node in app.screen_stack[0].focused.ancestors_with_self if node.has_class("panel")]
+    return int(str(panels[0].id).removeprefix("panel-"))
+
+
+def _status_line(app: InboxApp) -> tuple[str, str]:
+    return str(app.query_one("#status-panel", Static).render()), str(app.query_one("#status", Static).render())
+
+
+def _preview(app: InboxApp) -> str:
+    return str(app.query_one("#preview", Static).render())
+
+
+def _filter(app: InboxApp) -> tuple[str, int]:
+    return app.query_one(Input).value, _panel(app)
+
+
+def _borders(app: InboxApp) -> list[bool]:
+    return [app.query_one(f"#panel-{number}").has_focus_within for number in (2, 3)]
+
+
+def _screens(app: InboxApp) -> tuple[int, int]:
+    return len(app.screen_stack), _panel(app)
+
+
+@pytest.mark.parametrize("number", [1, 2, 3, 4])
+def test_a_digit_focuses_its_panel(number: int) -> None:
+    # Arrange
+    app = _app(lambda notify: ROWS)
+    # Act
+    panels = asyncio.run(_steps(app, _panel, str(number)))
+    # Assert
+    assert panels == [2, number]
+
+
+@pytest.mark.parametrize(("forward", "backward"), [("l", "h"), ("tab", "shift+tab")])
+def test_l_and_h_cycle_the_panels_like_tab(forward: str, backward: str) -> None:
+    # Arrange
+    app = _app(lambda notify: ROWS)
+    # Act
+    panels = asyncio.run(_steps(app, _panel, forward, forward, forward, forward, backward, backward))
+    # Assert
+    assert panels == [2, 3, 4, 1, 2, 1, 4]
+
+
+def test_the_focused_panel_has_the_focus_border() -> None:
+    # Arrange
+    app = _app(lambda notify: ROWS)
+    # Act
+    borders = asyncio.run(_steps(app, _borders, "3"))
+    # Assert
+    assert borders == [[True, False], [False, True]]
+
+
+def test_the_status_line_names_the_panel_and_the_filter() -> None:
+    # Arrange
+    app = _app(lambda notify: ROWS)
+    # Act
+    status = asyncio.run(_steps(app, _status_line, "3", "slash", "g"))
+    # Assert
+    assert status == [("LIST", "For you"), ("PREVIEW", "For you"), ("LIST", "For you"), ("LIST", "For you │ /g")]
+
+
+def test_the_preview_shows_the_highlighted_row() -> None:
+    # Arrange
+    app = _app(lambda notify: BRANCHED)
+    # Act
+    first, second = asyncio.run(_steps(app, _preview, "j"))
+    # Assert
+    assert "Fix it #1\nfeat/x -> main\n" in first
+    assert "Reviewers: Ann, Bob" in first
+    assert "Add it #3\nfix/y -> dev\n" in second
+    assert "Reviewers: none" in second
+
+
+def test_recent_repos_list_each_repository_once() -> None:
+    # Arrange
+    app = _app(lambda notify: [*ROWS, replace(ROWS[1], id=3)])
+    # Act
+    counts = asyncio.run(_steps(app, lambda app: app.query_one("#repos", OptionList).option_count))
+    # Assert
+    assert counts == [2]
+
+
+def test_the_filter_input_takes_the_navigation_keys() -> None:
+    # Arrange
+    app = _app(lambda notify: ROWS)
+    # Act
+    typed = asyncio.run(_steps(app, _filter, "slash", "h", "l", "2"))
+    # Assert
+    assert typed == [("", 2), ("", 2), ("h", 2), ("hl", 2), ("hl2", 2)]
+
+
+@respx.mock
+def test_the_inbox_keys_stay_on_the_inbox_under_a_pushed_screen() -> None:
+    # Arrange
+    prs = f"{REPOS}/gadgets/pullrequests/2"
+    respx.get(prs).mock(return_value=httpx.Response(200, json={"id": 2, "source": {"branch": {"name": "add"}}}))
+    respx.get(f"{prs}/mergeability/checks").mock(return_value=page([]))
+    respx.get(f"{REPOS}/gadgets/pipelines").mock(return_value=page([]))
+    app = _app(lambda notify: ROWS[1:])
+    # Act
+    seen = asyncio.run(_steps(app, _screens, "enter", "1", "tab"))
+    # Assert
+    assert seen == [(1, 2), (2, 2), (2, 2), (2, 2)]
