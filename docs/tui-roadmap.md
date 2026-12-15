@@ -88,6 +88,16 @@ Each phase is one minor release, as
 | 2     | Delivered in `1.5.0`: pull request detail, approve, request changes, merge, and the pull request's pipelines        |
 | 3     | Delivered in `1.6.0`: comment threads and tasks                                                                     |
 | 4     | Delivered in `1.7.0`: custom pipelines, repository and branch pickers, variables, confirmation, the run view        |
+| 5     | Redesign shell: gruvbox theme, `_()` strings, panels `[1]`–`[4]` with their focus keys, the status line             |
+| 6     | Inbox in panel `[2]`: To review, Yours and Recently closed sections, filters under `Space f`, `/` as a mode         |
+| 7     | Preview in panel `[3]`: Summary, Threads, Tasks and CI tabs, full screen on Enter, review keys from the list        |
+| 8     | MVP of the redesign: which-key menu on `Space`, the `:` palette, `Ctrl+O` and `Ctrl+I` history, `?` help            |
+
+Phases 5 to 8 replace the screens of phases 1 to 4 one by one; each release
+keeps the screens it has not replaced yet working. After the MVP: panel `[4]`
+with the recent repositories and their branches and pipelines, projects and
+snippets in panel `[1]`, hiding panel `[4]` below 100 columns, and other
+languages.
 
 ## Constraints
 
@@ -171,6 +181,37 @@ Each phase is one minor release, as
   check runs in the service before the request, so a wrong name sends
   nothing.
 - **Variables.** The values are sent as plain, not secured, variables.
+
+## Redesign decisions
+
+The screens of phases 1 to 4 made it hard to go back between views, and the
+text filter held the focus once the cursor left it. The redesign keeps the
+layout of the web overview page and takes its keys from LazyGit and LazyVim.
+
+- **Layout.** Four numbered panels that never move: `[1]` navigation, `[2]`
+  pull requests, `[3]` the preview of the selected pull request and `[4]`
+  recent repositories. A green border marks the panel with the focus. A status
+  line shows the panel, the view, the history and the active filter.
+- **Focus.** `1` to `4` focus a panel, `h`, `l` and `Tab` move to the next one.
+  `[` and `]` switch the tabs of panel `[3]`; Enter shows it full screen and
+  `Esc` brings it back.
+- **Search.** `/` filters the panel with the focus from the status line, as in
+  vim: Enter keeps the filter, `Esc` drops it, and both return to the same row.
+  `n` and `N` move between matches. The focus never leaves the panel, so this
+  replaces the phase 1 filter input.
+- **Actions.** `Space` opens a which-key menu built from the bindings of the
+  panel with the focus, so it cannot drift from the real keys. Every action
+  also works without it: `a` approves from the list. Sections fold with `za`.
+- **Jumps.** `:` and `Space Space` open Textual's command palette with pull
+  requests by number, repositories and commands. `Ctrl+O` and `Ctrl+I` go back
+  and forward through the views.
+- **Theme.** Textual's built-in `gruvbox` theme, with no colors of our own.
+- **Language.** English only. Every user-facing string goes through `_()` from
+  `gettext`, defined in one module, so a later language is a message catalog
+  and no view changes. Keys are not translated.
+- **Recently closed.** The inbox query covers open pull requests only. The new
+  section needs a second query on `MERGED` and `DECLINED`; if the internal
+  endpoint does not support it, it goes into the SDK first.
 
 The refresh settings live in the `[tui]` table of `config.toml`
 (`bitbucket config path` prints its location):
