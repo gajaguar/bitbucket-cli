@@ -1,5 +1,12 @@
 # Directory Update Log
 
+## 2026-12-15
+
+* **Change**: [`tui-roadmap.md`](tui-roadmap.md) adds phases 5 to 8, the
+  redesign of `bitbucket tui` up to its MVP, and records the redesign
+  decisions: the panels, focus, search, which-key, palette, history, theme
+  and English-only strings.
+
 ## 2026-12-02
 
 * **Change**: [`tui-roadmap.md`](tui-roadmap.md) marks phase 4 delivered in
