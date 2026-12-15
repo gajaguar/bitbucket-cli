@@ -2,6 +2,12 @@
 
 ## 2026-12-15
 
+* **Change**: [`tui-roadmap.md`](tui-roadmap.md) marks phase 6 delivered in
+  `1.9.0` and records its decisions: the sections, folding, the recently closed
+  query, the search mode and the `Space f` filters.
+* **Change**: [`coverage.md`](coverage.md) adds the 1.9.0 `bitbucket tui` row:
+  sections, search, filters under `Space f` and recently closed.
+
 * **Change**: [`tui-roadmap.md`](tui-roadmap.md) marks phase 5 delivered in
   `1.8.0` and records its decisions: the theme, the focus keys, Tab on pushed
   screens, the four panels, the status line and the strings.

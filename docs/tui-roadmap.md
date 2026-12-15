@@ -82,16 +82,16 @@ What the internal endpoint supports:
 Each phase is one minor release, as
 [Versioning](conventions/versioning.md) defines.
 
-| Phase | Delivers                                                                                                            |
-| ----- | ------------------------------------------------------------------------------------------------------------------- |
-| 1     | Delivered in `1.4.0`: `bitbucket tui`, the `tui` extra, the inbox, filters, refresh, settings, scope messages       |
-| 2     | Delivered in `1.5.0`: pull request detail, approve, request changes, merge, and the pull request's pipelines        |
-| 3     | Delivered in `1.6.0`: comment threads and tasks                                                                     |
-| 4     | Delivered in `1.7.0`: custom pipelines, repository and branch pickers, variables, confirmation, the run view        |
-| 5     | Delivered in `1.8.0`: gruvbox theme, `_()` strings, panels `[1]`-`[4]` with their focus keys, the status line       |
-| 6     | Inbox in panel `[2]`: To review, Yours and Recently closed sections, filters under `Space f`, `/` as a mode         |
-| 7     | Preview in panel `[3]`: Summary, Threads, Tasks and CI tabs, full screen on Enter, review keys from the list        |
-| 8     | MVP of the redesign: which-key menu on `Space`, the `:` palette, `Ctrl+O` and `Ctrl+I` history, `?` help            |
+| Phase | Delivers                                                                                                                            |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | Delivered in `1.4.0`: `bitbucket tui`, the `tui` extra, the inbox, filters, refresh, settings, scope messages                       |
+| 2     | Delivered in `1.5.0`: pull request detail, approve, request changes, merge, and the pull request's pipelines                        |
+| 3     | Delivered in `1.6.0`: comment threads and tasks                                                                                     |
+| 4     | Delivered in `1.7.0`: custom pipelines, repository and branch pickers, variables, confirmation, the run view                        |
+| 5     | Delivered in `1.8.0`: gruvbox theme, `_()` strings, panels `[1]`-`[4]` with their focus keys, the status line                       |
+| 6     | Delivered in `1.9.0`: inbox in panel `[2]` as To review, Yours and Recently closed sections, filters under `Space f`, `/` as a mode |
+| 7     | Preview in panel `[3]`: Summary, Threads, Tasks and CI tabs, full screen on Enter, review keys from the list                        |
+| 8     | MVP of the redesign: which-key menu on `Space`, the `:` palette, `Ctrl+O` and `Ctrl+I` history, `?` help                            |
 
 Phases 5 to 8 replace the screens of phases 1 to 4 one by one; each release
 keeps the screens it has not replaced yet working. After the MVP: panel `[4]`
@@ -206,6 +206,43 @@ languages.
 - **Strings.** `tui/i18n.py` exports `_` from the standard library's `gettext`
   with `fallback=True`; the confirmation word `delete` and key names are not
   translated.
+
+## Phase 6 decisions
+
+- **Sections.** TO REVIEW holds the open pull requests that are not mine, YOURS
+  the open ones I author, and RECENTLY CLOSED the merged or declined ones, which
+  are folded by default. Each header shows the count of rows that pass the
+  filters. Columns: `#`, title (with a `draft` prefix), age, `Thr` (comments),
+  reviewers and CI. Reviewers show initials, `✓` when approved and `~` when
+  changes are requested. CI shows `✓`, `✗`, `…`, `■` or `·`. The repository
+  left the table: it is in panel `[3]` and in the search. Age is `Nm`, `Nh`,
+  `Nd` or `Nmo` from `updated_on`.
+- **Folding.** `za` folds the section under the cursor and leaves the cursor on
+  its header. Folds survive refreshes. While a search text is set, folds are
+  ignored so that every match shows.
+- **Recently closed.** The query is
+  `(state="MERGED" OR state="DECLINED") AND (reviewers.uuid=... OR author.uuid=...)`,
+  sent through `internal_pull_requests` with `sort="-updated_on"`: the newest
+  20, with no build statuses. The SDK needed no change, so its floor stays
+  1.5.0. This is the internal route only: when it fails, the section is empty
+  and a notice says so. The `sort` parameter on the internal route was not
+  checked against a live workspace.
+- **Search.** `/` is a mode handled before the bindings, so every key types
+  (`h`, `l`, `j`, `k`, digits and space) and the focus stays on the table. The
+  text matches repository, title and author. Enter keeps the text and returns
+  the cursor to the row it was on before `/` if that row is still shown,
+  otherwise to the first match. Esc drops the text and returns to that row.
+  `n` and `N` move between the shown matches, cyclically, and do nothing
+  without a text. Esc outside the mode drops a kept text. `/` pressed in
+  another panel focuses `[2]` first. The status line shows `/text i/n`. Mouse
+  clicks can still move the focus during a search.
+- **Filters.** `m`, `b`, `t` and `d` no longer work directly, because phase 7
+  gives the list `m` for merge and `t` for threads. The filters are now
+  `Space f` followed by `m`, `b`, `t` or `d`. Only that prefix exists until the
+  which-key menu of phase 8: while a prefix is pending, the status line lists
+  the next keys, and a filters line at the top of panel `[2]` shows which
+  filters are active. `z` and `Space` swallow the next key when it is not part
+  of a sequence.
 
 ## Redesign decisions
 
