@@ -44,6 +44,7 @@ from bitbucket_unofficial_cli.services.pr_threads import reopen_thread
 from bitbucket_unofficial_cli.services.pr_threads import resolve_thread
 from bitbucket_unofficial_cli.services.pr_threads import set_task_state
 from bitbucket_unofficial_cli.services.pr_threads import task_cells
+from bitbucket_unofficial_cli.tui.i18n import _
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -59,20 +60,20 @@ if TYPE_CHECKING:
 
 
 def detail_text(detail: PullRequestDetail) -> str:
-    reviewers = "\n".join(f"  {name}: {state}" for name, state in detail.reviewers) or "  none"
-    checks = "\n".join(f"  {name}: {status}" for name, status in detail.checks) or "  none"
+    reviewers = "\n".join(f"  {name}: {state}" for name, state in detail.reviewers) or _("  none")
+    checks = "\n".join(f"  {name}: {status}" for name, status in detail.checks) or _("  none")
     return (
         f"[b]{escape(detail.title)}[/b]  {detail.state}  {escape(detail.source)} → {escape(detail.destination)}\n\n"
-        f"{escape(detail.description) or '(no description)'}\n\n"
-        f"[b]Reviewers[/b]\n{escape(reviewers)}\n\n[b]Merge checks[/b]\n{escape(checks)}"
+        f"{escape(detail.description) or _('(no description)')}\n\n"
+        f"[b]{_('Reviewers')}[/b]\n{escape(reviewers)}\n\n[b]{_('Merge checks')}[/b]\n{escape(checks)}"
     )
 
 
 class BitbucketScreen(Screen[None]):
     BINDINGS: ClassVar = [
-        Binding("j", "cursor_down", "Down", show=False),
-        Binding("k", "cursor_up", "Up", show=False),
-        Binding("escape", "app.pop_screen", "Back"),
+        Binding("j", "cursor_down", _("Down"), show=False),
+        Binding("k", "cursor_up", _("Up"), show=False),
+        Binding("escape", "app.pop_screen", _("Back")),
     ]
 
     def action_cursor_down(self) -> None:
@@ -95,12 +96,12 @@ class BitbucketScreen(Screen[None]):
 
 
 class MergeScreen(ModalScreen[tuple[str, str] | None]):
-    BINDINGS: ClassVar = [Binding("escape", "cancel", "Cancel")]
+    BINDINGS: ClassVar = [Binding("escape", "cancel", _("Cancel"))]
 
     @override
     def compose(self) -> ComposeResult:
         yield Select([(name, name) for name in MERGE_STRATEGIES], value=MERGE_STRATEGIES[0], allow_blank=False)
-        yield Input(placeholder="Merge commit message; Enter merges, empty keeps Bitbucket's")
+        yield Input(placeholder=_("Merge commit message; Enter merges, empty keeps Bitbucket's"))
 
     def on_mount(self) -> None:
         self.query_one(Input).focus()
@@ -120,14 +121,14 @@ class MergeScreen(ModalScreen[tuple[str, str] | None]):
 
 class PullRequestScreen(BitbucketScreen):
     BINDINGS: ClassVar = [
-        Binding("a", "review('approve the pull request')", "Approve"),
-        Binding("u", "review('withdraw the approval')", "Withdraw approval"),
-        Binding("c", "review('request changes')", "Request changes"),
-        Binding("x", "review('withdraw the change request')", "Withdraw request"),
-        Binding("m", "merge", "Merge"),
-        Binding("t", "threads", "Threads"),
-        Binding("T", "tasks", "Tasks"),
-        Binding("r", "reload", "Reload"),
+        Binding("a", "review('approve the pull request')", _("Approve")),
+        Binding("u", "review('withdraw the approval')", _("Withdraw approval")),
+        Binding("c", "review('request changes')", _("Request changes")),
+        Binding("x", "review('withdraw the change request')", _("Withdraw request")),
+        Binding("m", "merge", _("Merge")),
+        Binding("t", "threads", _("Threads")),
+        Binding("T", "tasks", _("Tasks")),
+        Binding("r", "reload", _("Reload")),
     ]
 
     def __init__(self, repository: RepositoryClient, pr_id: int, account: Callable[[], str]) -> None:
@@ -144,8 +145,8 @@ class PullRequestScreen(BitbucketScreen):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.sub_title = f"Pull request {self.pr_id}"
-        self.query_one(DataTable).add_columns("Build", "State", "Result", "Created")
+        self.sub_title = _("Pull request {pr_id}").format(pr_id=self.pr_id)
+        self.query_one(DataTable).add_columns(_("Build"), _("State"), _("Result"), _("Created"))
         self.query_one(DataTable).focus()
         self.action_reload()
 
@@ -169,7 +170,7 @@ class PullRequestScreen(BitbucketScreen):
     def action_review(self, action: str) -> None:
         def call() -> str:
             review(self.repository, self.pr_id, action)
-            return f"Done: {action}."
+            return _("Done: {action}.").format(action=action)
 
         self.fetch(call, self.done)
 
@@ -177,7 +178,7 @@ class PullRequestScreen(BitbucketScreen):
         def merge_with(choice: tuple[str, str] | None) -> None:
             if choice is None:
                 return
-            self.notify("Merging; waiting for Bitbucket to finish.")
+            self.notify(_("Merging; waiting for Bitbucket to finish."))
             self.fetch(lambda: merge(self.repository, self.pr_id, *choice), self.done)
 
         self.app.push_screen(MergeScreen(), merge_with)
@@ -206,8 +207,8 @@ class StepsScreen(BitbucketScreen):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.sub_title = "Steps; Enter shows the log"
-        self.query_one(DataTable).add_columns("Step", "State", "Result")
+        self.sub_title = _("Steps; Enter shows the log")
+        self.query_one(DataTable).add_columns(_("Step"), _("State"), _("Result"))
         self.query_one(DataTable).focus()
         self.action_reload()
 
@@ -247,13 +248,13 @@ class LogScreen(BitbucketScreen):
         self.query_one(Log).scroll_up()
 
     def on_mount(self) -> None:
-        self.sub_title = "Step log"
+        self.sub_title = _("Step log")
         self.query_one(Log).focus()
         self.fetch(lambda: step_log(self.repository, self.pipeline, self.step), self.query_one(Log).write)
 
 
 class TextScreen(ModalScreen[str | None]):
-    BINDINGS: ClassVar = [Binding("escape", "cancel", "Cancel")]
+    BINDINGS: ClassVar = [Binding("escape", "cancel", _("Cancel"))]
 
     def __init__(self, placeholder: str, value: str = "") -> None:
         super().__init__()
@@ -313,7 +314,8 @@ class EditorScreen(BitbucketScreen):
         self.refresh_bindings()
 
     def act(self, call: Callable[[], None], message: str) -> None:
-        def done(_: None) -> None:
+        def done(result: None) -> None:
+            del result
             self.notify(message)
             self.action_reload()
 
@@ -331,18 +333,18 @@ class EditorScreen(BitbucketScreen):
             if text == "delete":
                 then()
 
-        self.ask("Type delete and press Enter to delete it", answered)
+        self.ask(_("Type delete and press Enter to delete it"), answered)
 
 
 class ThreadsScreen(EditorScreen):
-    COLUMNS: ClassVar = ("", "Author", "Where", "Comment", "State")
+    COLUMNS: ClassVar = ("", _("Author"), _("Where"), _("Comment"), _("State"))
     BINDINGS: ClassVar = [
-        Binding("n", "new", "New thread"),
-        Binding("r", "reply", "Reply"),
-        Binding("s", "resolve", "Resolve"),
-        Binding("u", "reopen", "Reopen"),
-        Binding("e", "edit", "Edit mine"),
-        Binding("d", "delete", "Delete mine"),
+        Binding("n", "new", _("New thread")),
+        Binding("r", "reply", _("Reply")),
+        Binding("s", "resolve", _("Resolve")),
+        Binding("u", "reopen", _("Reopen")),
+        Binding("e", "edit", _("Edit mine")),
+        Binding("d", "delete", _("Delete mine")),
     ]
 
     def __init__(self, repository: RepositoryClient, pr_id: int, account: Callable[[], str]) -> None:
@@ -355,7 +357,7 @@ class ThreadsScreen(EditorScreen):
 
     @override
     def on_mount(self) -> None:
-        self.sub_title = f"Threads of pull request {self.pr_id}; Enter expands"
+        self.sub_title = _("Threads of pull request {pr_id}; Enter expands").format(pr_id=self.pr_id)
         super().on_mount()
 
     @override
@@ -413,8 +415,8 @@ class ThreadsScreen(EditorScreen):
 
     def action_new(self) -> None:
         self.ask(
-            "New thread; Enter posts it",
-            lambda text: self.act(lambda: add_comment(self.repository, self.pr_id, text), "Thread added."),
+            _("New thread; Enter posts it"),
+            lambda text: self.act(lambda: add_comment(self.repository, self.pr_id, text), _("Thread added.")),
         )
 
     def action_reply(self) -> None:
@@ -422,8 +424,8 @@ class ThreadsScreen(EditorScreen):
             return
         parent = int(comment.id)
         self.ask(
-            "Reply; Enter posts it",
-            lambda text: self.act(lambda: add_comment(self.repository, self.pr_id, text, parent), "Reply added."),
+            _("Reply; Enter posts it"),
+            lambda text: self.act(lambda: add_comment(self.repository, self.pr_id, text, parent), _("Reply added.")),
         )
 
     def thread_root(self) -> int | None:
@@ -432,19 +434,19 @@ class ThreadsScreen(EditorScreen):
 
     def action_resolve(self) -> None:
         if (root := self.thread_root()) is not None:
-            self.act(lambda: resolve_thread(self.repository, self.pr_id, root), "Thread resolved.")
+            self.act(lambda: resolve_thread(self.repository, self.pr_id, root), _("Thread resolved."))
 
     def action_reopen(self) -> None:
         if (root := self.thread_root()) is not None:
-            self.act(lambda: reopen_thread(self.repository, self.pr_id, root), "Thread reopened.")
+            self.act(lambda: reopen_thread(self.repository, self.pr_id, root), _("Thread reopened."))
 
     def action_edit(self) -> None:
         if (comment := self.current()) is None or comment.id is None:
             return
         comment_id = int(comment.id)
         self.ask(
-            "Edit; Enter saves",
-            lambda text: self.act(lambda: edit_comment(self.repository, self.pr_id, comment_id, text), "Saved."),
+            _("Edit; Enter saves"),
+            lambda text: self.act(lambda: edit_comment(self.repository, self.pr_id, comment_id, text), _("Saved.")),
             (comment.content.raw if comment.content else None) or "",
         )
 
@@ -453,18 +455,18 @@ class ThreadsScreen(EditorScreen):
             return
         comment_id = int(comment.id)
         self.confirm_delete(
-            lambda: self.act(lambda: delete_comment(self.repository, self.pr_id, comment_id), "Comment deleted.")
+            lambda: self.act(lambda: delete_comment(self.repository, self.pr_id, comment_id), _("Comment deleted."))
         )
 
 
 class TasksScreen(EditorScreen):
-    COLUMNS: ClassVar = ("State", "Task", "Creator")
+    COLUMNS: ClassVar = (_("State"), _("Task"), _("Creator"))
     BINDINGS: ClassVar = [
-        Binding("n", "new", "New task"),
-        Binding("e", "edit", "Edit"),
-        Binding("s", "state('RESOLVED')", "Resolve"),
-        Binding("u", "state('UNRESOLVED')", "Reopen"),
-        Binding("d", "delete", "Delete"),
+        Binding("n", "new", _("New task")),
+        Binding("e", "edit", _("Edit")),
+        Binding("s", "state('RESOLVED')", _("Resolve")),
+        Binding("u", "state('UNRESOLVED')", _("Reopen")),
+        Binding("d", "delete", _("Delete")),
     ]
 
     def __init__(self, repository: RepositoryClient, pr_id: int) -> None:
@@ -473,7 +475,7 @@ class TasksScreen(EditorScreen):
 
     @override
     def on_mount(self) -> None:
-        self.sub_title = f"Tasks of pull request {self.pr_id}"
+        self.sub_title = _("Tasks of pull request {pr_id}").format(pr_id=self.pr_id)
         super().on_mount()
 
     @override
@@ -495,8 +497,8 @@ class TasksScreen(EditorScreen):
 
     def action_new(self) -> None:
         self.ask(
-            "New task; Enter adds it",
-            lambda text: self.act(lambda: add_task(self.repository, self.pr_id, text), "Task added."),
+            _("New task; Enter adds it"),
+            lambda text: self.act(lambda: add_task(self.repository, self.pr_id, text), _("Task added.")),
         )
 
     def action_edit(self) -> None:
@@ -504,20 +506,20 @@ class TasksScreen(EditorScreen):
             return
         task = self.tasks[str(task_id)]
         self.ask(
-            "Edit; Enter saves",
-            lambda text: self.act(lambda: edit_task(self.repository, self.pr_id, task_id, text), "Saved."),
+            _("Edit; Enter saves"),
+            lambda text: self.act(lambda: edit_task(self.repository, self.pr_id, task_id, text), _("Saved.")),
             (task.content.raw if task.content else None) or "",
         )
 
     def action_state(self, state: TaskState) -> None:
         if (task_id := self.selected_id()) is not None:
-            done = "Task resolved." if state == "RESOLVED" else "Task reopened."
+            done = _("Task resolved.") if state == "RESOLVED" else _("Task reopened.")
             self.act(lambda: set_task_state(self.repository, self.pr_id, task_id, state), done)
 
     def action_delete(self) -> None:
         if (task_id := self.selected_id()) is not None:
             self.confirm_delete(
-                lambda: self.act(lambda: delete_task(self.repository, self.pr_id, task_id), "Task deleted.")
+                lambda: self.act(lambda: delete_task(self.repository, self.pr_id, task_id), _("Task deleted."))
             )
 
 
