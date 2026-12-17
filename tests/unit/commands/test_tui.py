@@ -30,6 +30,7 @@ from bitbucket_unofficial_cli.runtime.exit_codes import ExitCode
 from bitbucket_unofficial_cli.services.inbox import InboxRow
 from bitbucket_unofficial_cli.tui import preview
 from bitbucket_unofficial_cli.tui.app import InboxApp
+from bitbucket_unofficial_cli.tui.keys import WhichKey
 from bitbucket_unofficial_cli.tui.preview import FULLSCREEN
 from bitbucket_unofficial_cli.tui.preview import PreviewPanel
 from bitbucket_unofficial_cli.tui.preview import ReviewArea
@@ -669,6 +670,29 @@ def test_space_f_d_excludes_drafts_and_a_bare_d_does_nothing() -> None:
     seen = asyncio.run(_pressed(app, _draft_filter, "space f", "d", "d"))
     # Assert
     assert seen == [(False, 11), (True, 10), (True, 10)]
+
+
+def _menu(app: InboxApp) -> tuple[bool, bool, str]:
+    base = app.screen_stack[0]
+    return base.query_one(WhichKey).display, base.has_class(FULLSCREEN), _cursor(app)
+
+
+def test_space_opens_the_menu_and_escape_or_another_key_only_closes_it() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, _menu, "space", "escape", "space", "j", "enter", "space", "escape"))
+    # Assert
+    row = "acme/widgets#11"
+    assert seen == [
+        (True, False, row),
+        (False, False, row),
+        (True, False, row),
+        (False, False, row),
+        (False, True, row),
+        (True, True, row),
+        (False, True, row),
+    ]
 
 
 def test_a_control_key_still_quits_during_a_search() -> None:

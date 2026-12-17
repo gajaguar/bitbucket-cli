@@ -32,6 +32,9 @@ from bitbucket_unofficial_cli.services.inbox import InboxFilters
 from bitbucket_unofficial_cli.services.inbox import apply_filters
 from bitbucket_unofficial_cli.services.inbox import section
 from bitbucket_unofficial_cli.tui.i18n import _
+from bitbucket_unofficial_cli.tui.keys import HelpScreen
+from bitbucket_unofficial_cli.tui.keys import WhichKey
+from bitbucket_unofficial_cli.tui.keys import entries
 from bitbucket_unofficial_cli.tui.pipelines import RepositoriesScreen
 from bitbucket_unofficial_cli.tui.preview import FULLSCREEN
 from bitbucket_unofficial_cli.tui.preview import PreviewPanel
@@ -104,7 +107,10 @@ class InboxApp(App[None]):
         Binding("slash", "search", _("Search")),
         Binding("n", "match(1)", _("Next match"), show=False),
         Binding("N", "match(-1)", _("Previous match"), show=False),
-        Binding("question_mark", "show_help_panel", _("Keys")),
+        Binding("question_mark", "help", _("Keys")),
+        Binding("colon", "command_palette", _("Command palette"), show=False),
+        # Textual adds its own ctrl+p only when no binding runs command_palette.
+        Binding("ctrl+p", "command_palette", _("Command palette"), show=False, priority=True),
         Binding("r", "refresh", _("Refresh")),
         Binding("p", "pipelines", _("Run pipeline")),
         Binding("q", "quit", _("Quit")),
@@ -153,6 +159,7 @@ class InboxApp(App[None]):
                     yield Static(filter_line(self.filters), id="filters")
                     yield DataTable(id="inbox", cursor_type="row", zebra_stripes=True)
                 yield PreviewPanel(self.workspace, self.account)
+        yield WhichKey(id="whichkey")
         with Horizontal(id="statusline"):
             yield Static(id="status-panel")
             yield Static(id="status", markup=False)
@@ -172,7 +179,7 @@ class InboxApp(App[None]):
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         del parameters
         # The inbox keys act on the inbox only; a pushed screen's Tab runs as app.focus_next, so that passes.
-        if len(self.screen_stack) > 1 and action not in {"quit", "show_help_panel", "focus_next", "focus_previous"}:
+        if len(self.screen_stack) > 1 and action not in {"quit", "help", "focus_next", "focus_previous"}:
             return False
         if action in HIDDEN_LIST_ACTIONS and self.screen_stack[0].has_class(FULLSCREEN):
             return False
@@ -181,14 +188,16 @@ class InboxApp(App[None]):
     # Before the bindings, so that a search types every key and a pending prefix swallows the next one.
     @override
     async def on_event(self, event: events.Event) -> None:
-        if (
-            isinstance(event, events.Key)
-            and not event.is_forwarded
-            and len(self.screen_stack) == 1
-            and self._captured(event)
-        ):
+        if isinstance(event, events.Key) and not event.is_forwarded and len(self.screen_stack) == 1:
+            pending = self.prefix
+            if self._captured(event):
+                self._show_status()
+                return
+            if pending:
+                self._show_status()
+        elif isinstance(event, events.MouseDown) and self.prefix:
+            self.prefix = ""
             self._show_status()
-            return
         await super().on_event(event)
 
     def action_cursor(self, step: int) -> None:
@@ -213,6 +222,9 @@ class InboxApp(App[None]):
         if index is not None:
             table.move_cursor(row=index)
 
+    def action_help(self) -> None:
+        self.push_screen(HelpScreen(entries(self.screen, everything=True)))
+
     def action_refresh(self) -> None:
         self.load()
 
@@ -226,6 +238,7 @@ class InboxApp(App[None]):
         self.action_focus_panel((_panel_of(self.screen_stack[0].focused) - 1 + step) % len(PANELS) + 1)
 
     def on_descendant_focus(self) -> None:
+        self.prefix = ""
         # A click can move the focus mid-search; the mode ends and the text stays, as with Enter.
         if self.typing and _panel_of(self.screen_stack[0].focused) != INBOX_PANEL:
             self.typing = False
@@ -243,11 +256,12 @@ class InboxApp(App[None]):
             return True
         if self.typing:
             return False
-        # Esc restores the layout first and keeps the search text; `za` and `Space f` would act on the hidden list.
-        if self.screen_stack[0].has_class(FULLSCREEN):
-            self.prefix = ""
-            return False
         pending, self.prefix = self.prefix, ""
+        if pending == "space":
+            return self._menu_key(event.key)
+        # Esc restores the layout first and keeps the search text; `za` and `Space f` would act on the hidden list.
+        if self.screen_stack[0].has_class(FULLSCREEN) and event.key != "space":
+            return False
         sequence = f"{pending} {event.key}".strip()
         if sequence in PREFIXES:
             self.prefix = sequence
@@ -259,6 +273,17 @@ class InboxApp(App[None]):
             self._search("")
         else:
             return bool(pending)
+        return True
+
+    # A menu key is not captured, so the bindings run it with the same checks as without the menu.
+    def _menu_key(self, key: str) -> bool:
+        base = self.screen_stack[0]
+        if key == "space":
+            self.action_command_palette()
+        elif key == "f" and not base.has_class(FULLSCREEN):
+            self.prefix = "space f"
+        elif key in {entry.key for entry in entries(base)}:
+            return False
         return True
 
     def _type(self, event: events.Key) -> None:
@@ -312,6 +337,10 @@ class InboxApp(App[None]):
         if text:
             search += " {}/{}".format(*position(self.keys, base.query_one("#inbox", DataTable).cursor_row))
         base.query_one("#status", Static).update(_status([_("For you"), HINTS.get(self.prefix) or search]))
+        menu = base.query_one(WhichKey)
+        menu.display = self.prefix == "space"
+        if menu.display:
+            menu.show(entries(base))
 
     def show_rows(self, target: str | None = None) -> None:
         # The inbox screen, not the active one: a refresh can finish while a pull request is open.
