@@ -2,6 +2,8 @@
 
 ## 2026-12-15
 
+* **Change**: [`tui-roadmap.md`](tui-roadmap.md) records that a mouse click on
+  another panel ends the search mode and keeps its text.
 * **Change**: [`tui-roadmap.md`](tui-roadmap.md) records that the internal
   route honors `sort`, checked read-only against a live workspace.
 * **Change**: [`tui-roadmap.md`](tui-roadmap.md) marks phase 6 delivered in

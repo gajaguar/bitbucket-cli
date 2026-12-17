@@ -235,8 +235,8 @@ languages.
   otherwise to the first match. Esc drops the text and returns to that row.
   `n` and `N` move between the shown matches, cyclically, and do nothing
   without a text. Esc outside the mode drops a kept text. `/` pressed in
-  another panel focuses `[2]` first. The status line shows `/text i/n`. Mouse
-  clicks can still move the focus during a search.
+  another panel focuses `[2]` first. The status line shows `/text i/n`. A click
+  on another panel ends the mode and keeps the text, as Enter does.
 - **Filters.** `m`, `b`, `t` and `d` no longer work directly, because phase 7
   gives the list `m` for merge and `t` for threads. The filters are now
   `Space f` followed by `m`, `b`, `t` or `d`. Only that prefix exists until the
