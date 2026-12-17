@@ -636,3 +636,24 @@ def test_a_control_key_still_quits_during_a_search() -> None:
     seen = asyncio.run(_pressed(app, lambda app: (app.typing, app._exit), "slash", "ctrl+q"))  # ruff: ignore[private-member-access]
     # Assert
     assert seen == [(True, False), (True, True)]
+
+
+async def _click_away(app: InboxApp, target: str) -> tuple[bool, int, str]:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await pilot.press("slash", "r")
+        await _settle(app, pilot)
+        await pilot.click(target)
+        await _settle(app, pilot)
+        await pilot.press("j")
+        await _settle(app, pilot)
+        return app.typing, _panel(app), app.filters.text
+
+
+def test_a_click_on_another_panel_ends_the_search_and_keeps_the_text() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_click_away(app, "#repos"))
+    # Assert
+    assert seen == (False, 4, "r")

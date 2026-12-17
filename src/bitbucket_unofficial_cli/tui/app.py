@@ -62,6 +62,7 @@ type AccountLoader = Callable[[], str]  # pylint: disable=gajaguar-module-const-
 
 # A cap, so a long Retry-After cannot leave the inbox stale for hours.
 MAX_RATE_LIMIT_WAIT: Final = 300.0
+INBOX_PANEL: Final = 2
 PANELS: Final = (("#nav", _("NAV")), ("#inbox", _("LIST")), ("#preview-scroll", _("PREVIEW")), ("#repos", _("REPOS")))
 
 
@@ -223,6 +224,9 @@ class InboxApp(App[None]):
         self.action_focus_panel((_panel_of(self.screen_stack[0].focused) - 1 + step) % len(PANELS) + 1)
 
     def on_descendant_focus(self) -> None:
+        # A click can move the focus mid-search; the mode ends and the text stays, as with Enter.
+        if self.typing and _panel_of(self.screen_stack[0].focused) != INBOX_PANEL:
+            self.typing = False
         self._show_status()
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
