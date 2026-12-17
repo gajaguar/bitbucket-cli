@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import threading
 from dataclasses import replace
 from datetime import UTC
 from datetime import datetime
@@ -17,6 +18,8 @@ from bitbucket import NO_RETRY
 from bitbucket import BitbucketClient
 from bitbucket import ClientOptions
 from bitbucket.errors import RateLimitError
+from rich.text import Text
+from textual.widgets import ContentSwitcher
 from textual.widgets import DataTable
 from textual.widgets import Log
 from textual.widgets import OptionList
@@ -25,7 +28,11 @@ from textual.widgets import Static
 from bitbucket_unofficial_cli.config.settings import TuiSettings
 from bitbucket_unofficial_cli.runtime.exit_codes import ExitCode
 from bitbucket_unofficial_cli.services.inbox import InboxRow
+from bitbucket_unofficial_cli.tui import preview
 from bitbucket_unofficial_cli.tui.app import InboxApp
+from bitbucket_unofficial_cli.tui.preview import FULLSCREEN
+from bitbucket_unofficial_cli.tui.preview import PreviewPanel
+from bitbucket_unofficial_cli.tui.preview import ReviewArea
 from bitbucket_unofficial_cli.tui.sections import age
 from bitbucket_unofficial_cli.tui.sections import ci_mark
 from bitbucket_unofficial_cli.tui.sections import header
@@ -55,6 +62,12 @@ BRANCHED: Final = [
     replace(ROWS[0], source="feat/x", destination="main", reviewers=("Ann", "Bob")),
     replace(ROWS[1], id=3, source="fix/y", destination="dev"),
 ]
+MOVED: Final = "The list changed; move the cursor to pick a pull request."
+
+
+@pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse]  every test must not hit Bitbucket for the preview
+def _slow_preview(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(preview, "PREVIEW_DELAY", 3600.0)
 
 
 def test_tui_without_the_extra_says_how_to_install_it(
@@ -149,14 +162,12 @@ async def _settle(app: InboxApp, pilot: Pilot[None]) -> None:
 async def _open_and_act(app: InboxApp) -> tuple[str, list[str]]:
     async with app.run_test() as pilot:
         await _settle(app, pilot)
-        await pilot.press("enter")
-        await _settle(app, pilot)
-        detail = str(app.screen.query_one("#detail", Static).render())
+        detail = _preview(app)
         await pilot.press("a")
         await _settle(app, pilot)
-        await pilot.press("m", *"go", "enter")
+        await pilot.press("m", "enter")
         await _settle(app, pilot)
-        await pilot.press("enter")
+        await pilot.press("]", "]", "]", "3", "enter")
         await _settle(app, pilot)
         await pilot.press("enter")
         await _settle(app, pilot)
@@ -164,13 +175,16 @@ async def _open_and_act(app: InboxApp) -> tuple[str, list[str]]:
 
 
 @respx.mock
-def test_a_pull_request_opens_its_detail_actions_and_step_log() -> None:
+def test_a_pull_request_opens_its_detail_actions_and_step_log(monkeypatch: pytest.MonkeyPatch) -> None:
     # Arrange
+    monkeypatch.setattr(preview, "PREVIEW_DELAY", 0)
     prs = f"{REPOS}/gadgets/pullrequests/2"
     pipelines = f"{REPOS}/gadgets/pipelines"
     pull_request = {"id": 2, "title": "Add it", "state": "OPEN", "source": {"branch": {"name": "add"}}}
     respx.get(prs).mock(return_value=httpx.Response(200, json=pull_request))
     respx.get(f"{prs}/mergeability/checks").mock(return_value=page([]))
+    respx.get(f"{prs}/comments").mock(return_value=page([]))
+    respx.get(f"{prs}/tasks").mock(return_value=page([]))
     approve = respx.post(f"{prs}/approve").mock(return_value=httpx.Response(200, json={}))
     merge = respx.post(f"{prs}/merge").mock(return_value=httpx.Response(200, json=pull_request))
     respx.get(pipelines).mock(return_value=page([{"uuid": "{p1}", "build_number": 3}]))
@@ -197,17 +211,16 @@ async def _threads(app: InboxApp) -> list[tuple[int, bool, bool]]:
     seen = []
     async with app.run_test() as pilot:
         await _settle(app, pilot)
-        await pilot.press("enter")
+        await pilot.press("]", "3")
         await _settle(app, pilot)
-        await pilot.press("t")
-        await _settle(app, pilot)
+        table = app.query_one("#threads", DataTable)
         for keys in (["enter"], ["j"], ["s"]):
             await pilot.press(*keys)
             await _settle(app, pilot)
             seen.append((
-                app.screen.query_one(DataTable).row_count,
-                app.screen.check_action("edit", ()) is True,
-                app.screen.check_action("delete", ()) is True,
+                table.row_count,
+                table.check_action("edit", ()) is True,
+                table.check_action("delete", ()) is True,
             ))
         await pilot.press("n", *"hi", "enter")
         await _settle(app, pilot)
@@ -215,8 +228,9 @@ async def _threads(app: InboxApp) -> list[tuple[int, bool, bool]]:
 
 
 @respx.mock
-def test_threads_expand_offer_edit_on_mine_only_and_act() -> None:
+def test_threads_expand_offer_edit_on_mine_only_and_act(monkeypatch: pytest.MonkeyPatch) -> None:
     # Arrange
+    monkeypatch.setattr(preview, "PREVIEW_DELAY", 0)
     prs = f"{REPOS}/gadgets/pullrequests/2"
     respx.get(prs).mock(return_value=httpx.Response(200, json={"id": 2, "source": {"branch": {"name": "add"}}}))
     respx.get(f"{prs}/mergeability/checks").mock(return_value=page([]))
@@ -394,17 +408,23 @@ def test_the_search_mode_types_the_navigation_keys() -> None:
 
 
 @respx.mock
-def test_the_inbox_keys_stay_on_the_inbox_under_a_pushed_screen() -> None:
+def test_the_inbox_keys_stay_on_the_inbox_under_a_pushed_screen(monkeypatch: pytest.MonkeyPatch) -> None:
     # Arrange
+    monkeypatch.setattr(preview, "PREVIEW_DELAY", 0)
     prs = f"{REPOS}/gadgets/pullrequests/2"
     respx.get(prs).mock(return_value=httpx.Response(200, json={"id": 2, "source": {"branch": {"name": "add"}}}))
     respx.get(f"{prs}/mergeability/checks").mock(return_value=page([]))
-    respx.get(f"{REPOS}/gadgets/pipelines").mock(return_value=page([]))
+    pipelines = f"{REPOS}/gadgets/pipelines"
+    respx.get(pipelines).mock(return_value=page([{"uuid": "{p1}"}]))
+    respx.get(f"{pipelines}/{{p1}}/steps").mock(return_value=page([{"uuid": "{s1}", "name": "Test"}]))
+    respx.get(f"{pipelines}/{{p1}}/steps/{{s1}}/log").mock(return_value=httpx.Response(200, content=b"boom"))
+    respx.get(f"{prs}/comments").mock(return_value=page([]))
+    respx.get(f"{prs}/tasks").mock(return_value=page([]))
     app = _app(lambda notify: ROWS[1:])
     # Act
-    seen = asyncio.run(_steps(app, _screens, "enter", "1", "tab"))
+    seen = asyncio.run(_pressed(app, _screens, "]", "]", "]", "3", "enter", "1", "tab"))
     # Assert
-    assert seen == [(1, 2), (2, 2), (2, 2), (2, 2)]
+    assert seen == [(1, 2), (1, 2), (1, 2), (1, 3), (2, 3), (2, 3), (2, 3)]
 
 
 @pytest.mark.parametrize(
@@ -514,8 +534,18 @@ def _draft_filter(app: InboxApp) -> tuple[bool, int]:
     return app.filters.exclude_drafts, len(app.keys)
 
 
-def _detail(app: InboxApp) -> tuple[int, str]:
-    return len(app.screen_stack), str(app.screen.query_one("#detail", Static).render())
+def _detail(app: InboxApp) -> tuple[bool, str]:
+    return app.screen_stack[0].has_class(FULLSCREEN), _preview(app)
+
+
+async def _until(app: InboxApp, pilot: Pilot[None], done: Callable[[], bool]) -> None:
+    for _ in range(500):
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        if done():
+            return
+        await asyncio.sleep(0.01)
+    raise TimeoutError
 
 
 async def _pressed[T](app: InboxApp, read: Callable[[InboxApp], T], *sequences: str) -> list[T]:
@@ -590,15 +620,27 @@ def test_za_on_the_closed_header_shows_its_rows() -> None:
     assert seen == [("section:closed", 11), ("section:closed", 13), ("acme/widgets#31", 13)]
 
 
+def _titled(titles: dict[int, str]) -> Callable[[httpx.Request], httpx.Response]:
+    def detail(request: httpx.Request) -> httpx.Response:
+        number = int(request.url.path.rsplit("/", 1)[1])
+        pull_request = {
+            "id": number,
+            "title": titles.get(number, ""),
+            "state": "OPEN",
+            "source": {"branch": {"name": "add"}},
+        }
+        return httpx.Response(200, json=pull_request)
+
+    return detail
+
+
 @respx.mock
-def test_enter_opens_the_detail_of_a_row_of_each_section() -> None:
+def test_enter_opens_the_detail_of_a_row_of_each_section(monkeypatch: pytest.MonkeyPatch) -> None:
     # Arrange
+    monkeypatch.setattr(preview, "PREVIEW_DELAY", 0)
     titles = {11: "Review one", 21: "Mine one", 31: "Closed one"}
-    for number, title in titles.items():
-        prs = f"{REPOS}/widgets/pullrequests/{number}"
-        pull_request = {"id": number, "title": title, "state": "OPEN", "source": {"branch": {"name": "add"}}}
-        respx.get(prs).mock(return_value=httpx.Response(200, json=pull_request))
-        respx.get(f"{prs}/mergeability/checks").mock(return_value=page([]))
+    respx.get(url__regex=r"/pullrequests/\d+$").mock(side_effect=_titled(titles))
+    respx.get(url__regex=r"/mergeability/checks$").mock(return_value=page([]))
     respx.get(f"{REPOS}/widgets/pipelines").mock(return_value=page([]))
     paths = {11: "", 21: "j j j j j j j", 31: "j j j j j j j j j z a j"}
     # Act
@@ -607,8 +649,8 @@ def test_enter_opens_the_detail_of_a_row_of_each_section() -> None:
         for number, path in paths.items()
     }
     # Assert
-    assert [stack for stack, _text in opened.values()] == [2, 2, 2]
-    assert all(titles[number] in text for number, (_stack, text) in opened.items())
+    assert [full for full, _text in opened.values()] == [True, True, True]
+    assert all(titles[number] in text for number, (_full, text) in opened.items())
 
 
 def test_slash_from_another_panel_focuses_the_inbox_and_types() -> None:
@@ -657,3 +699,285 @@ def test_a_click_on_another_panel_ends_the_search_and_keeps_the_text() -> None:
     seen = asyncio.run(_click_away(app, "#repos"))
     # Assert
     assert seen == (False, 4, "r")
+
+
+def _notes(app: InboxApp) -> list[str]:
+    notes: list[str] = []
+    app.notify = lambda message, **options: notes.append(message)  # type: ignore[method-assign]
+    return notes
+
+
+def _tabs(app: InboxApp) -> tuple[str, tuple[str, ...], int]:
+    title = Text.from_markup(str(app.query_one("#panel-3").border_title))
+    bold = tuple(title.plain[span.start : span.end] for span in title.spans if str(span.style) == "bold")
+    return app.query_one("#tabs", ContentSwitcher).current, bold, _panel(app)
+
+
+def test_the_brackets_switch_the_tab_of_the_preview_and_keep_the_focus_in_the_list() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, _tabs, "]", "]", "["))
+    # Assert
+    assert seen == [("threads", ("Threads",), 2), ("tasks", ("Tasks",), 2), ("threads", ("Threads",), 2)]
+
+
+def test_a_digit_then_a_bracket_focuses_the_tab_table() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    focused = asyncio.run(_pressed(app, lambda app: app.focused.id, "3", "]"))
+    # Assert
+    assert focused == ["summary", "threads"]
+
+
+def _layout(app: InboxApp) -> tuple[bool, bool, int, str, str, str]:
+    return (
+        app.query_one("#left").display,
+        app.query_one("#panel-2").display,
+        _panel(app),
+        app.focused.id,
+        _cursor(app),
+        app.filters.text,
+    )
+
+
+def test_enter_shows_the_row_full_screen_and_escape_restores_the_list_and_its_search() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, _layout, "slash r e t r y enter", "enter", "escape"))
+    # Assert
+    assert seen == [
+        (True, True, 2, "inbox", "acme/widgets#14", "retry"),
+        (False, False, 3, "summary", "acme/widgets#14", "retry"),
+        (True, True, 2, "inbox", "acme/widgets#14", "retry"),
+    ]
+
+
+@respx.mock
+def test_a_approves_the_pull_request_under_the_cursor_and_nothing_on_a_header_or_a_closed_row() -> None:
+    # Arrange
+    approvals = {
+        route: respx.post(f"{REPOS}/{route}/approve").mock(return_value=httpx.Response(200, json={}))
+        for route in ("widgets/pullrequests/1", "gadgets/pullrequests/2", "widgets/pullrequests/31")
+    }
+    respx.get(f"{REPOS}/gadgets/pullrequests/2").mock(return_value=httpx.Response(200, json={"id": 2}))
+    respx.get(f"{REPOS}/gadgets/pullrequests/2/mergeability/checks").mock(return_value=page([]))
+    apps = [
+        _app(lambda notify: ROWS),
+        _app(lambda notify: PILOT_ROWS),
+        _app(lambda notify: [replace(ROWS[0], id=31, state="MERGED")]),
+    ]
+    notes = [_notes(app) for app in apps]
+    # Act
+    paths = [["j", "a"], [*["j"] * 6, "a"], ["j", "j", "z a", "j", "a"]]
+    seen = [asyncio.run(_pressed(app, _cursor, *path))[-1] for app, path in zip(apps, paths, strict=True)]
+    # Assert
+    assert seen == ["acme/gadgets#2", "section:yours", "acme/widgets#31"]
+    assert [route.called for route in approvals.values()] == [False, True, False]
+    assert notes == [["Done: approve the pull request."], [], []]
+
+
+async def _move_and_approve(app: InboxApp, row: int) -> None:
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _until(app, pilot, lambda: bool(app.keys))
+        inbox = app.screen_stack[0].query_one("#inbox", DataTable)
+        inbox.move_cursor(row=1)
+        await pilot.pause()
+        # No pause between the two: the key is handled before the RowHighlighted of the move.
+        inbox.move_cursor(row=row)
+        app.query_one(ReviewArea).action_review("approve the pull request")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+
+@respx.mock
+@pytest.mark.parametrize(("row", "expected"), [(2, [False, True]), (7, [False, False])], ids=["row", "header"])
+def test_a_review_key_queued_behind_a_cursor_move_uses_the_row_under_the_cursor(
+    row: int, expected: list[bool]
+) -> None:
+    # Arrange
+    approvals = [
+        respx.post(f"{REPOS}/widgets/pullrequests/{number}/approve").mock(return_value=httpx.Response(200, json={}))
+        for number in (11, 12)
+    ]
+    respx.get(f"{REPOS}/widgets/pullrequests/12").mock(return_value=httpx.Response(200, json={"id": 12}))
+    respx.get(f"{REPOS}/widgets/pullrequests/12/mergeability/checks").mock(return_value=page([]))
+    # Act
+    asyncio.run(_move_and_approve(_app(lambda notify: PILOT_ROWS), row))
+    # Assert
+    assert [route.called for route in approvals] == expected
+
+
+async def _around_reload[T](app: InboxApp, rows: list[InboxRow], read: Callable[[InboxApp], T], *keys: str) -> list[T]:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        seen = []
+        for index, sequence in enumerate(keys):
+            if index == 1:
+                rows[:] = rows[1:]
+                app.load()
+                await _settle(app, pilot)
+            await pilot.press(*sequence.split())
+            await _settle(app, pilot)
+            seen.append(read(app))
+        return seen
+
+
+@respx.mock
+def test_the_merge_modal_merges_the_pull_request_it_was_opened_on() -> None:
+    # Arrange
+    merged = {"id": 1, "title": "Fix it", "state": "OPEN", "source": {"branch": {"name": "fix"}}}
+    merges = {
+        route: respx.post(f"{REPOS}/{route}/merge").mock(return_value=httpx.Response(200, json=merged))
+        for route in ("widgets/pullrequests/1", "gadgets/pullrequests/2")
+    }
+    rows = [*ROWS]
+    app = _app(lambda notify: list(rows))
+    notes = _notes(app)
+    # Act
+    seen = asyncio.run(_around_reload(app, rows, lambda app: (len(app.screen_stack), _cursor(app)), "m", "enter"))
+    # Assert
+    assert seen == [(2, "acme/widgets#1"), (1, "acme/gadgets#2")]
+    assert [route.called for route in merges.values()] == [True, False]
+    assert notes == ["Merging; waiting for Bitbucket to finish.", "Merged pull request 1."]
+
+
+@respx.mock
+def test_a_review_key_on_a_row_a_refresh_moved_the_cursor_to_asks_to_pick_again() -> None:
+    # Arrange
+    approvals = [
+        respx.post(f"{REPOS}/widgets/pullrequests/{number}/approve").mock(return_value=httpx.Response(200, json={}))
+        for number in (2, 3)
+    ]
+    respx.get(f"{REPOS}/widgets/pullrequests/3").mock(return_value=httpx.Response(200, json={"id": 3}))
+    respx.get(f"{REPOS}/widgets/pullrequests/3/mergeability/checks").mock(return_value=page([]))
+    rows = [replace(ROWS[0], id=number) for number in (1, 2, 3)]
+    app = _app(lambda notify: list(rows))
+    notes = _notes(app)
+    # Act
+    seen = asyncio.run(_around_reload(app, rows, _cursor, "", "a", "j a"))
+    # Assert
+    assert seen == ["acme/widgets#1", "acme/widgets#2", "acme/widgets#3"]
+    assert [route.called for route in approvals] == [False, True]
+    assert notes == [MOVED, "Done: approve the pull request."]
+
+
+def _thread_rows(app: InboxApp) -> tuple[int, tuple[str, ...]]:
+    table = app.query_one("#threads", DataTable)
+    return table.row_count, tuple(str(cell) for cell in table.get_row_at(0))
+
+
+async def _stale(
+    app: InboxApp, started: threading.Event, release: threading.Event
+) -> list[tuple[int, tuple[str, ...]]]:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await pilot.press("]", "3")
+        if not await asyncio.to_thread(started.wait, 5):
+            raise TimeoutError
+        await pilot.press("2", "j", "3")
+        await _until(app, pilot, lambda: app.query_one("#threads", DataTable).row_count == 1)
+        fresh = _thread_rows(app)
+        release.set()
+        await _settle(app, pilot)
+        return [fresh, _thread_rows(app)]
+
+
+def _blocked_by(started: threading.Event, release: threading.Event) -> Callable[[httpx.Request], httpx.Response]:
+    def blocked(request: httpx.Request) -> httpx.Response:
+        started.set()
+        release.wait(5)
+        return page([{"id": 1, "content": {"raw": "Stale"}, "user": {"uuid": ME, "display_name": "Me"}}])
+
+    return blocked
+
+
+@respx.mock
+def test_a_threads_load_of_a_row_left_behind_never_reaches_the_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Arrange
+    monkeypatch.setattr(preview, "PREVIEW_DELAY", 0)
+    started, release = threading.Event(), threading.Event()
+    widgets = f"{REPOS}/widgets/pullrequests/1"
+    respx.get(widgets).mock(return_value=httpx.Response(200, json={"id": 1, "source": {"branch": {"name": "fix"}}}))
+    respx.get(f"{widgets}/mergeability/checks").mock(return_value=page([]))
+    respx.get(f"{widgets}/comments").mock(side_effect=_blocked_by(started, release))
+    fresh = {"id": 5, "content": {"raw": "Fresh"}, "user": {"uuid": ME, "display_name": "Me"}}
+    respx.get(f"{REPOS}/gadgets/pullrequests/2/comments").mock(return_value=page([fresh]))
+    # Act
+    shown = asyncio.run(_stale(_app(lambda notify: ROWS), started, release))
+    # Assert
+    assert shown == [(1, ("", "Me", "", "Fresh", ""))] * 2
+
+
+async def _debounce(app: InboxApp) -> None:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await pilot.press("j", "j", "j")
+        panel = app.query_one(PreviewPanel)
+        await _until(app, pilot, lambda: ("acme/widgets#14", "summary") in panel.cache)
+
+
+@respx.mock
+def test_fast_cursor_moves_load_the_preview_once_for_the_last_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Arrange
+    monkeypatch.setattr(preview, "PREVIEW_DELAY", 1.0)
+    details = {
+        number: respx.get(f"{REPOS}/widgets/pullrequests/{number}").mock(
+            return_value=httpx.Response(200, json={"id": number, "source": {"branch": {"name": "add"}}})
+        )
+        for number in range(11, 16)
+    }
+    respx.get(f"{REPOS}/widgets/pullrequests/14/mergeability/checks").mock(return_value=page([]))
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    asyncio.run(_debounce(app))
+    # Assert
+    assert {number: route.call_count for number, route in details.items()} == {11: 0, 12: 0, 13: 0, 14: 1, 15: 0}
+
+
+async def _thread_actions(app: InboxApp) -> list[str]:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await pilot.press("slash", *"review", "enter")
+        await _settle(app, pilot)
+        await pilot.press("]", "3")
+        seen = [_cursor(app)]
+        for keys in ("n", *"new", "enter"), ("r", *"reply", "enter"), ("u",), ("T", "n", *"todo", "enter"):
+            await _settle(app, pilot)
+            await pilot.press(*keys)
+            await _settle(app, pilot)
+            seen.append(_cursor(app))
+        return seen
+
+
+@respx.mock
+def test_the_threads_and_tasks_tabs_act_on_their_own_rows_and_never_on_the_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Arrange
+    monkeypatch.setattr(preview, "PREVIEW_DELAY", 0)
+    prs = f"{REPOS}/widgets/pullrequests/11"
+    respx.get(prs).mock(return_value=httpx.Response(200, json={"id": 11, "source": {"branch": {"name": "add"}}}))
+    respx.get(f"{prs}/mergeability/checks").mock(return_value=page([]))
+    root = {"id": 1, "content": {"raw": "Why?"}, "user": {"uuid": "{ann}", "display_name": "Ann"}}
+    respx.get(f"{prs}/comments").mock(return_value=page([root]))
+    respx.get(f"{prs}/tasks").mock(return_value=page([]))
+    comments = respx.post(f"{prs}/comments").mock(return_value=httpx.Response(201, json={"id": 3}))
+    tasks = respx.post(f"{prs}/tasks").mock(return_value=httpx.Response(201, json={"id": 9}))
+    reopened = respx.delete(f"{prs}/comments/1/resolve").mock(return_value=httpx.Response(200, json={}))
+    unapproved = respx.delete(f"{prs}/approve").mock(return_value=httpx.Response(204))
+    app = _app(lambda notify: PILOT_ROWS)
+    notes = _notes(app)
+    # Act
+    seen = asyncio.run(_thread_actions(app))
+    # Assert
+    assert seen == ["acme/widgets#11"] * 5
+    assert [json.loads(call.request.content) for call in comments.calls] == [
+        {"content": {"raw": "new"}},
+        {"content": {"raw": "reply"}, "parent": {"id": 1}},
+    ]
+    assert json.loads(tasks.calls.last.request.content) == {"content": {"raw": "todo"}}
+    assert (reopened.called, unapproved.called) == (True, False)
+    assert notes == ["Thread added.", "Reply added.", "Thread reopened.", "Task added."]

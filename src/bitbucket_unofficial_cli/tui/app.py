@@ -20,7 +20,6 @@ from textual.app import App
 from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.containers import Vertical
-from textual.containers import VerticalScroll
 from textual.widgets import DataTable
 from textual.widgets import Footer
 from textual.widgets import Header
@@ -32,9 +31,11 @@ from bitbucket_unofficial_cli.runtime.errors import describe
 from bitbucket_unofficial_cli.services.inbox import InboxFilters
 from bitbucket_unofficial_cli.services.inbox import apply_filters
 from bitbucket_unofficial_cli.services.inbox import section
-from bitbucket_unofficial_cli.tui.detail import PullRequestScreen
 from bitbucket_unofficial_cli.tui.i18n import _
 from bitbucket_unofficial_cli.tui.pipelines import RepositoriesScreen
+from bitbucket_unofficial_cli.tui.preview import FULLSCREEN
+from bitbucket_unofficial_cli.tui.preview import PreviewPanel
+from bitbucket_unofficial_cli.tui.preview import ReviewArea
 from bitbucket_unofficial_cli.tui.sections import COLUMNS
 from bitbucket_unofficial_cli.tui.sections import FILTER_KEYS
 from bitbucket_unofficial_cli.tui.sections import FOLDED
@@ -63,17 +64,11 @@ type AccountLoader = Callable[[], str]  # pylint: disable=gajaguar-module-const-
 # A cap, so a long Retry-After cannot leave the inbox stale for hours.
 MAX_RATE_LIMIT_WAIT: Final = 300.0
 INBOX_PANEL: Final = 2
-PANELS: Final = (("#nav", _("NAV")), ("#inbox", _("LIST")), ("#preview-scroll", _("PREVIEW")), ("#repos", _("REPOS")))
-
-
-def _preview(row: InboxRow) -> str:
-    return "\n".join([
-        _("{title} #{id}").format(title=row.title, id=row.id),
-        _("{source} -> {destination}").format(source=row.source, destination=row.destination),
-        _("Author: {author}").format(author=row.author),
-        _("Repository: {repository}").format(repository=row.repository),
-        _("Reviewers: {reviewers}").format(reviewers=", ".join(row.reviewers) or _("none")),
-    ])
+PREVIEW_PANEL: Final = 3
+# PreviewPanel.focus passes the focus to its active tab.
+PANELS: Final = (("#nav", _("NAV")), ("#inbox", _("LIST")), ("#panel-3", _("PREVIEW")), ("#repos", _("REPOS")))
+# Full screen hides the list, so these would act on rows the user cannot see.
+HIDDEN_LIST_ACTIONS: Final = frozenset({"search", "match", "focus_panel", "cycle_panel"})
 
 
 def _panel_of(focused: Widget | None) -> int:
@@ -91,6 +86,9 @@ class InboxApp(App[None]):
     #left { width: 28; }
     #panel-1 { height: auto; }
     #panel-3 { height: 40%; }
+    #tabs { height: 1fr; }
+    .-fullscreen #left, .-fullscreen #panel-2 { display: none; }
+    .-fullscreen #panel-3 { height: 1fr; }
     .panel { border: round $panel-lighten-2; border-title-color: $text-muted; }
     .panel:focus-within { border: round $success; border-title-color: $success; }
     .panel OptionList, .panel OptionList:focus { border: none; }
@@ -101,8 +99,8 @@ class InboxApp(App[None]):
     #status-workspace { width: auto; padding: 0 1; background: $panel-lighten-2; }
     """
     BINDINGS: ClassVar = [
-        Binding("j", "cursor_down", _("Down"), show=False),
-        Binding("k", "cursor_up", _("Up"), show=False),
+        Binding("j", "cursor(1)", _("Down"), show=False),
+        Binding("k", "cursor(-1)", _("Up"), show=False),
         Binding("slash", "search", _("Search")),
         Binding("n", "match(1)", _("Next match"), show=False),
         Binding("N", "match(-1)", _("Previous match"), show=False),
@@ -149,15 +147,12 @@ class InboxApp(App[None]):
                 with Vertical(classes="panel", id="panel-4") as repositories:
                     repositories.border_title = Text(_("[4] Recent repos"))
                     yield OptionList(id="repos")
-            with Vertical():
+            with ReviewArea(self.load, self._show_preview):
                 with Vertical(classes="panel", id="panel-2") as inbox:
                     inbox.border_title = Text(_("[2] Pull requests · For you"))
                     yield Static(filter_line(self.filters), id="filters")
                     yield DataTable(id="inbox", cursor_type="row", zebra_stripes=True)
-                with Vertical(classes="panel", id="panel-3") as preview:
-                    preview.border_title = Text(_("[3] Preview"))
-                    with VerticalScroll(id="preview-scroll"):
-                        yield Static(id="preview", markup=False)
+                yield PreviewPanel(self.workspace, self.account)
         with Horizontal(id="statusline"):
             yield Static(id="status-panel")
             yield Static(id="status", markup=False)
@@ -166,8 +161,9 @@ class InboxApp(App[None]):
 
     def on_mount(self) -> None:
         self.theme = "gruvbox"
-        self.query_one(DataTable).add_columns(*(_(column) for column in COLUMNS))
-        self.query_one(DataTable).focus()
+        inbox = self.query_one("#inbox", DataTable)
+        inbox.add_columns(*(_(column) for column in COLUMNS))
+        inbox.focus()
         self.load()
         if self.settings.refresh_interval:
             self.set_interval(self.settings.refresh_interval, self.load)
@@ -177,6 +173,8 @@ class InboxApp(App[None]):
         del parameters
         # The inbox keys act on the inbox only; a pushed screen's Tab runs as app.focus_next, so that passes.
         if len(self.screen_stack) > 1 and action not in {"quit", "show_help_panel", "focus_next", "focus_previous"}:
+            return False
+        if action in HIDDEN_LIST_ACTIONS and self.screen_stack[0].has_class(FULLSCREEN):
             return False
         return action != "refresh" or self.settings.refresh_key
 
@@ -193,11 +191,15 @@ class InboxApp(App[None]):
             return
         await super().on_event(event)
 
-    def action_cursor_down(self) -> None:
-        self.query_one(DataTable).action_cursor_down()
-
-    def action_cursor_up(self) -> None:
-        self.query_one(DataTable).action_cursor_up()
+    def action_cursor(self, step: int) -> None:
+        base = self.screen_stack[0]
+        focused = base.focused
+        in_preview = focused is not None and _panel_of(focused) == PREVIEW_PANEL
+        target = focused if focused is not None and in_preview else base.query_one("#inbox", DataTable)
+        if isinstance(target, DataTable):
+            (target.action_cursor_down if step > 0 else target.action_cursor_up)()
+        else:
+            (target.scroll_down if step > 0 else target.scroll_up)()
 
     def action_search(self) -> None:
         self.query_one("#inbox", DataTable).focus()
@@ -229,20 +231,21 @@ class InboxApp(App[None]):
             self.typing = False
         self._show_status()
 
-    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
-        key = str(event.row_key.value)
-        if key.startswith(HEADER):
-            return
-        # Inbox rows are keyed `workspace/slug#id`; the slug opens the repository.
-        full_name, pr_id = key.rsplit("#", 1)
-        repository = self.workspace.repository(full_name.rpartition("/")[2])
-        self.push_screen(PullRequestScreen(repository, int(pr_id), self.account))
+    @on(DataTable.RowSelected, "#inbox")
+    def _expand(self, event: DataTable.RowSelected) -> None:
+        if not str(event.row_key.value).startswith(HEADER):
+            self._show_preview()
+            self.screen_stack[0].query_one(PreviewPanel).enter_fullscreen()
 
     def _captured(self, event: events.Key) -> bool:
         if self.typing and not event.key.startswith("ctrl+"):
             self._type(event)
             return True
         if self.typing:
+            return False
+        # Esc restores the layout first and keeps the search text; `za` and `Space f` would act on the hidden list.
+        if self.screen_stack[0].has_class(FULLSCREEN):
+            self.prefix = ""
             return False
         pending, self.prefix = self.prefix, ""
         sequence = f"{pending} {event.key}".strip()
@@ -293,9 +296,11 @@ class InboxApp(App[None]):
     # The selector keeps out the tables of pushed screens, which do not all stop this message.
     @on(DataTable.RowHighlighted, "#inbox")
     def _show_preview(self) -> None:
-        key = self._cursor_key()
-        row = next((row for row in self.rows if row_key(row) == key), None)
-        self.screen_stack[0].query_one("#preview", Static).update(_preview(row) if row else "")
+        base = self.screen_stack[0]
+        # Full screen pins the pull request, so that a refresh cannot change the target of a key.
+        if not base.has_class(FULLSCREEN):
+            key = self._cursor_key()
+            base.query_one(PreviewPanel).show(next((row for row in self.rows if row_key(row) == key), None))
         self._show_status()
 
     def _show_status(self) -> None:
@@ -335,10 +340,16 @@ class InboxApp(App[None]):
 
     def loaded(self, rows: list[InboxRow]) -> None:
         self.rows = rows
-        repositories = self.screen_stack[0].query_one("#repos", OptionList)
+        base = self.screen_stack[0]
+        repositories = base.query_one("#repos", OptionList)
         repositories.clear_options()
         repositories.add_options(dict.fromkeys(row.repository for row in rows))
+        preview = base.query_one(PreviewPanel)
+        shown = preview.key
+        preview.invalidate()
         self.show_rows()
+        if shown is not None and shown not in self.keys:
+            preview.moved, preview.landed = True, self._cursor_key()
 
     # The SDK client is synchronous, so every Bitbucket call runs in a worker thread.
     @work(thread=True, exclusive=True)

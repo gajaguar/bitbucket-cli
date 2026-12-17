@@ -65,6 +65,7 @@ Every row is `done` as of `1.0.0`. The notation is:
 | `get`, review actions, `merge_and_wait`, `pipelines` steps and `step_log` | `bitbucket tui` (pull request detail, review, builds)                  | 1.5.0   | done   |
 | `comments(id)` CRUD, `resolve`, `unresolve`, `tasks(id)` CRUD             | `bitbucket tui` (comment threads and tasks)                            | 1.6.0   | done   |
 | `ws.internal_pull_requests()` with `state` and reviewer or author in `q`  | `bitbucket tui` (sections, search, `Space f` filters, recently closed) | 1.9.0   | done   |
+| none (data the earlier screens load, plus the phase 2 review calls)       | `bitbucket tui` (preview tabs, full screen, review keys from the list) | 1.10.0  | done   |
 
 ## Refs, commits and source
 
