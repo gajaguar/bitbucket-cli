@@ -1127,6 +1127,30 @@ def test_keys_queued_behind_enter_act_on_the_full_screen_pull_request() -> None:
 
 @respx.mock
 @pytest.mark.parametrize(
+    ("before", "keys", "expected"),
+    [
+        ("enter z a", "", []),
+        ("enter space f m", "", []),
+        ("enter", "z a", []),
+        ("enter", "space f m", []),
+        ("enter", "z escape", []),
+        ("enter", "a", [APPROVE_1]),
+    ],
+    ids=["fold", "filter", "queued-fold", "queued-filter", "escape", "approve"],
+)
+def test_a_prefix_in_full_screen_swallows_its_next_key(before: str, keys: str, expected: list[str]) -> None:
+    # Arrange
+    writes = _writes()
+    app = _app(lambda notify: THREE)
+    # Act
+    seen = asyncio.run(_queued(app, lambda app: (len(app.screen_stack), _view_state(app)[:2]), before, *keys.split()))
+    # Assert
+    assert seen == (1, (True, "acme/widgets#1"))
+    assert writes == expected
+
+
+@respx.mock
+@pytest.mark.parametrize(
     ("keys", "expected"), [("enter enter", [MERGE_1]), ("enter escape", [])], ids=["enter", "escape"]
 )
 def test_a_second_key_queued_on_the_merge_prompt_closes_it_once(keys: str, expected: list[str]) -> None:

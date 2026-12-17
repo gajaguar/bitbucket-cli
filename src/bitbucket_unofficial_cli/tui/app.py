@@ -329,9 +329,9 @@ class InboxApp(App[None]):
         pending, self.prefix = self.prefix, ""
         if pending == "space":
             return self._menu_key(event.key)
-        # Esc restores the layout first and keeps the search text; `za` and `Space f` would act on the hidden list.
-        if self.screen_stack[0].has_class(FULLSCREEN) and event.key != "space":
-            return False
+        # Esc restores the layout first; `z` and `Space f` swallow their next key, which would act on the hidden list.
+        if self.screen_stack[0].has_class(FULLSCREEN) and (pending or event.key not in {"space", "z"}):
+            return bool(pending)
         sequence = f"{pending} {event.key}".strip()
         if sequence in PREFIXES:
             self.prefix = sequence
@@ -354,7 +354,7 @@ class InboxApp(App[None]):
         listed = {entry.key for entry in entries(base)}
         if key == "space":
             self.action_command_palette()
-        elif key == "f" and not base.has_class(FULLSCREEN):
+        elif key == "f":
             self.prefix = "space f"
         elif key == "slash" and key in listed:
             self.action_search()

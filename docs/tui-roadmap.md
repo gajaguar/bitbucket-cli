@@ -305,7 +305,9 @@ languages.
   the thread and task tables, and the list actions in full screen. It dims
   only a key that can be refused for now: review and merge on a header or a
   closed row. Full screen drops `f` from the menu; help also shows the motion
-  keys and the `Space f` and `z a` sequences, dimmed in full screen.
+  keys and the `Space f` and `z a` sequences, dimmed in full screen. There
+  `Space f` and `z` still swallow the next key and do nothing, so `z a` and
+  `Space f m` neither approve nor merge.
 - **Help.** `?` opens the Keys table with the keys of the panel with the focus
   and the global ones, each with its group and its action, dimmed where it is
   refused. Its Enter row (Full screen) shows only when the focus is in panel
