@@ -69,6 +69,12 @@ class TabTable(DataTable[Any]):
         self.repository = repository
         self.pr_id = pr_id
 
+    # A header row has no pull request: the actions must not keep the one loaded before it.
+    def unbind(self) -> None:
+        self.clear()
+        self._reset()
+        self.row_key, self.repository, self.pr_id = None, None, None
+
     def _reset(self) -> None:
         pass
 

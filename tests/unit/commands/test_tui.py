@@ -40,12 +40,14 @@ from bitbucket_unofficial_cli.tui.keys import entries
 from bitbucket_unofficial_cli.tui.preview import FULLSCREEN
 from bitbucket_unofficial_cli.tui.preview import PreviewPanel
 from bitbucket_unofficial_cli.tui.preview import ReviewArea
+from bitbucket_unofficial_cli.tui.sections import HEADER
 from bitbucket_unofficial_cli.tui.sections import age
 from bitbucket_unofficial_cli.tui.sections import ci_mark
 from bitbucket_unofficial_cli.tui.sections import header
 from bitbucket_unofficial_cli.tui.sections import initials
 from bitbucket_unofficial_cli.tui.sections import jump
 from bitbucket_unofficial_cli.tui.sections import reviewers
+from bitbucket_unofficial_cli.tui.tabs import TabTable
 from tests.conftest import BASE_URL
 from tests.conftest import USER_PAYLOAD
 from tests.unit.commands.support import REPOS
@@ -1826,3 +1828,50 @@ def test_the_menu_lists_edit_when_a_tab_load_puts_my_comment_under_the_cursor(
     # Assert
     assert "Edit mine" not in before
     assert "Edit mine" in after
+
+
+@respx.mock
+@pytest.mark.parametrize("tabs", ["]", "] ]"], ids=["threads", "tasks"])
+def test_a_tab_table_forgets_the_pull_request_when_the_cursor_is_on_a_header(tabs: str) -> None:
+    # Arrange
+    writes = _writes()
+    app = _app(lambda notify: THREE)
+    # Act
+    seen = asyncio.run(
+        _queued(
+            app,
+            lambda app: (_cursor(app).startswith(HEADER), [t.pr_id for t in app.query(TabTable)]),
+            f"{tabs} 3 2 k 3",
+            "n",
+            "h",
+            "i",
+            "enter",
+        )
+    )
+    # Assert
+    assert seen == (True, [None, None, None])
+    assert writes == []
+
+
+async def _focus_after_a_prefix(app: InboxApp) -> tuple[str, int]:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await pilot.press("]", "3")
+        await _settle(app, pilot)
+        _queue(app, "ctrl+o", "z")
+        await _settle(app, pilot)
+        _queue(app, "a")
+        await _settle(app, pilot)
+        return app.prefix, len(app.screen_stack)
+
+
+@respx.mock
+def test_a_focus_change_landing_after_a_prefix_does_not_clear_it() -> None:
+    # Arrange
+    writes = _writes()
+    app = _app(lambda notify: THREE)
+    # Act
+    seen = asyncio.run(_focus_after_a_prefix(app))
+    # Assert
+    assert seen == ("", 1)
+    assert writes == []

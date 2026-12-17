@@ -304,7 +304,6 @@ class InboxApp(App[None]):
         self.action_focus_panel((_panel_of(self.screen_stack[0].focused) - 1 + step) % len(PANELS) + 1)
 
     def on_descendant_focus(self) -> None:
-        self.prefix = ""
         # A click can move the focus mid-search; the mode ends and the text stays, as with Enter.
         if self.typing and _panel_of(self.screen_stack[0].focused) != INBOX_PANEL:
             self.typing = False

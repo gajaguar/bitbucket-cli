@@ -189,12 +189,13 @@ class PreviewPanel(Vertical):
         self.border_title = tab_title(row, self.tab)
         detail = self.cache.get((key, "summary")) if key else None
         self.query_one("#preview", Static).update(summary(row, detail))
+        if row is None or key is None:
+            for table in self.query(TabTable):
+                table.unbind()
+            return
         if self.tab == "summary":
             return
         table = self.query_one(f"#{self.tab}", TabTable)
-        if row is None or key is None:
-            table.clear()
-            return
         if isinstance(table, ThreadsTable):
             table.me = self.me
         table.bind_to(key, self.repository(row), row.id)
