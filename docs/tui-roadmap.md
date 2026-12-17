@@ -91,7 +91,7 @@ Each phase is one minor release, as
 | 5     | Delivered in `1.8.0`: gruvbox theme, `_()` strings, panels `[1]`-`[4]` with their focus keys, the status line                       |
 | 6     | Delivered in `1.9.0`: inbox in panel `[2]` as To review, Yours and Recently closed sections, filters under `Space f`, `/` as a mode |
 | 7     | Delivered in `1.10.0`: panel `[3]` tabs Summary, Threads, Tasks and CI, full screen on Enter, review keys from the list             |
-| 8     | MVP of the redesign: which-key menu on `Space`, the `:` palette, `Ctrl+O` and `Ctrl+I` history, `?` help                            |
+| 8     | Delivered in `1.11.0`: which-key menu on `Space`, the `:` palette, `Ctrl+O` and `Ctrl+I` history, `?` help, the MVP of the redesign |
 
 Phases 5 to 8 replace the screens of phases 1 to 4 one by one; each release
 keeps the screens it has not replaced yet working. After the MVP: panel `[4]`
@@ -285,6 +285,49 @@ languages.
 - **Not shown.** The inbox has no CI counts and no comment text, so the Summary
   shows CI as its worst state, not as "3/3", and it does not quote the last
   comment.
+
+## Phase 8 decisions
+
+- **Menu.** `Space` opens a which-key menu of the keys the panel with the focus
+  runs, read from the same bindings as the keys themselves and redrawn when the
+  view changes or a tab finishes loading. It also lists `f` for the
+  filters and `Space` for the palette. Its next key
+  runs only if it is listed; any other key, Esc included, closes the menu and
+  does nothing.
+- **Dimmed and absent.** The menu drops keys with no visible binding: `j`, `k`,
+  `h`, `l`, `n`, `N`, the digits and Esc. It also drops a key whose
+  `check_action` says no: edit and delete on someone else's comment, `u` under
+  the thread and task tables, and the list actions in full screen. It dims
+  only a key that can be refused for now: review and merge on a header or a
+  closed row. Full screen drops `f` from the menu; help also shows the motion
+  keys and the `Space f` and `z a` sequences, dimmed in full screen.
+- **Help.** `?` opens the Keys table with the keys of the panel with the focus
+  and the global ones, each with its group and its action, dimmed where it is
+  refused. Its Enter row (Full screen) shows only when the focus is in panel
+  `[3]`, so help opened from the list has none. Esc, `?` and `q` close it.
+  Textual's own Keys entry is removed from the palette, so there is one help screen.
+- **Palette.** `:`, `Ctrl+P` and `Space Space` open Textual's palette with the
+  pull requests by number and title, the repositories of the rows, and the
+  commands Keys, Run pipeline, Refresh and the filters. Selecting a pull
+  request jumps to its row; selecting a repository searches the list for
+  its pull requests. It has no Approve or Merge: a review needs the preview of the
+  picked row, so those keys stay on the list and in panel `[3]`.
+- **History.** A view is the panel with the focus, the preview tab, full
+  screen and the pull request shown. A key that moves inside a view only updates
+  its entry, so `j` and `k` are not entries and back returns to the row. A
+  jump from the palette is one entry; filtering by the repository is one entry
+  only when it moves the cursor to another pull request, so Ctrl+O may not undo
+  it. The history keeps 50 views and the status line shows `⟲ n/m`. Nothing is
+  recorded while the search types or a pushed screen is open.
+- **Keys.** `Ctrl+O` goes back and `Ctrl+I` forward. Terminals send Ctrl+I as
+  Tab unless they use the kitty keyboard protocol, so `Ctrl+N` goes forward too.
+- **Gone.** A view whose pull request a refresh removed comes back on the list,
+  not in full screen, with the notice "#N is no longer in the list.". Its review
+  keys refuse until the cursor moves, as in phase 7.
+- **Esc on pushed screens.** Esc closes a pushed screen such as the repository
+  picker, or the merge prompt, and never pops the inbox. The inbox's
+  `check_action` lets `pop_screen` through while a screen is pushed, as it
+  already did for Tab.
 
 ## Redesign decisions
 
