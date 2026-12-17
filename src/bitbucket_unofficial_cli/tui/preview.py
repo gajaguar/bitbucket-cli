@@ -132,6 +132,10 @@ class PreviewPanel(Vertical):
         self.query_one(f"#{self.tab}").focus(scroll_visible)
         return self
 
+    # Immediate, unlike focus(): a key queued behind this one must see the new focus.
+    def take_focus(self) -> None:
+        self.screen.set_focus(self.query_one(f"#{self.tab}"))
+
     def show(self, row: InboxRow | None) -> None:
         self.row = row
         # The highlights a refresh queues land on the row it moved to; only another row is the user's move.
@@ -148,7 +152,7 @@ class PreviewPanel(Vertical):
         self.paint()
         self.schedule()
         if follow:
-            self.focus()
+            self.take_focus()
         self.post_message(self.ViewChanged())
 
     def enter_fullscreen(self) -> None:
@@ -156,7 +160,7 @@ class PreviewPanel(Vertical):
             return
         self.moved = False
         self.screen.add_class(FULLSCREEN)
-        self.focus()
+        self.take_focus()
         self.refresh_bindings()
         self.post_message(self.ViewChanged())
 
@@ -241,6 +245,7 @@ class PreviewPanel(Vertical):
         self.cache[token] = result
         if token == (self.key, self.tab):
             self.paint()
+            self.post_message(self.ViewChanged())
 
     # The SDK client is synchronous, so every Bitbucket call runs in a worker thread.
     @work(thread=True, group="actions")
@@ -373,7 +378,7 @@ class ReviewArea(Vertical):
         self.screen.remove_class(FULLSCREEN)
         if key is not None and key in inbox.rows:
             inbox.move_cursor(row=inbox.get_row_index(key))
-        inbox.focus()
+        self.screen.set_focus(inbox)
         # The preview stayed pinned while full screen; this repaints it from the row under the cursor.
         if inbox.row_count:
             cell = inbox.coordinate_to_cell_key(inbox.cursor_coordinate)

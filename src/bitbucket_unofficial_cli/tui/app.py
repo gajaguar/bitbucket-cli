@@ -285,7 +285,12 @@ class InboxApp(App[None]):
         self.push_screen(RepositoriesScreen(self.workspace))
 
     def action_focus_panel(self, number: int) -> None:
-        self.query_one(PANELS[number - 1][0]).focus()
+        target = self.query_one(PANELS[number - 1][0])
+        # An immediate focus, unlike .focus(): a key queued behind this one must see it.
+        if isinstance(target, PreviewPanel):
+            target.take_focus()
+        else:
+            self.screen.set_focus(target)
 
     def action_cycle_panel(self, step: int) -> None:
         self.action_focus_panel((_panel_of(self.screen_stack[0].focused) - 1 + step) % len(PANELS) + 1)

@@ -35,6 +35,7 @@ class PullRequests(_Rows):
         for row in self.rows:
             text = f"#{row.id} {row.title} · {row.repository}"
             if (score := matcher.match(text)) > 0:
+                score += query.strip().lstrip("#") == str(row.id)
                 yield Hit(score, matcher.highlight(text), partial(app.jump, row_key(row)), text=text)
 
 
