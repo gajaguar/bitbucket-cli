@@ -269,6 +269,30 @@ async def _run_custom(app: InboxApp) -> list[str]:
         return [str(app.screen.query_one(DataTable).get_row_at(0)[0])]
 
 
+async def _escape_pushed(app: InboxApp) -> tuple[int, int, int]:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await pilot.press("escape")
+        base = len(app.screen_stack)
+        await pilot.press("p")
+        await _settle(app, pilot)
+        pushed = len(app.screen_stack)
+        await pilot.press("escape")
+        await _settle(app, pilot)
+        return base, pushed, len(app.screen_stack)
+
+
+@respx.mock
+def test_escape_closes_a_pushed_screen_but_never_the_base_screen() -> None:
+    # Arrange
+    respx.get(REPOS).mock(return_value=page([{"full_name": "acme/widgets"}]))
+    app = _app(lambda notify: [])
+    # Act
+    base, pushed, after = asyncio.run(_escape_pushed(app))
+    # Assert
+    assert (base, pushed, after) == (1, 2, 1)
+
+
 @respx.mock
 def test_a_custom_pipeline_runs_only_after_its_name_is_typed() -> None:
     # Arrange

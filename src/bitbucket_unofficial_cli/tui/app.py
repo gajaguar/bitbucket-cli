@@ -178,8 +178,8 @@ class InboxApp(App[None]):
     @override
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         del parameters
-        # The inbox keys act on the inbox only; a pushed screen's Tab runs as app.focus_next, so that passes.
-        if len(self.screen_stack) > 1 and action not in {"quit", "help", "focus_next", "focus_previous"}:
+        # The inbox keys act on the inbox only; a pushed screen's Tab and Esc run as app actions, so those pass.
+        if len(self.screen_stack) > 1 and action not in {"quit", "help", "focus_next", "focus_previous", "pop_screen"}:
             return False
         if action in HIDDEN_LIST_ACTIONS and self.screen_stack[0].has_class(FULLSCREEN):
             return False
