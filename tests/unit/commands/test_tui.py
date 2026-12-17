@@ -19,6 +19,7 @@ from bitbucket import BitbucketClient
 from bitbucket import ClientOptions
 from bitbucket.errors import RateLimitError
 from rich.text import Text
+from textual import events
 from textual.widgets import ContentSwitcher
 from textual.widgets import DataTable
 from textual.widgets import Log
@@ -396,9 +397,9 @@ def test_the_status_line_names_the_panel_and_the_filter() -> None:
     # Assert
     assert status == [
         ("LIST", "For you"),
-        ("PREVIEW", "For you"),
-        ("LIST", "For you │ /"),
-        ("LIST", "For you │ /g 1/2"),
+        ("PREVIEW", "For you │ ⟲ 2/2"),
+        ("LIST", "For you │ ⟲ 2/2 │ /"),
+        ("LIST", "For you │ ⟲ 2/2 │ /g 1/2"),
     ]
 
 
@@ -910,6 +911,106 @@ def test_a_review_key_on_a_row_a_refresh_moved_the_cursor_to_asks_to_pick_again(
     assert seen == ["acme/widgets#1", "acme/widgets#2", "acme/widgets#3"]
     assert [route.called for route in approvals] == [False, True]
     assert notes == [MOVED, "Done: approve the pull request."]
+
+
+def _history_mocks(approved: int) -> list[respx.Route]:
+    respx.get(f"{REPOS}/widgets/pullrequests/{approved}").mock(return_value=httpx.Response(200, json={"id": approved}))
+    respx.get(f"{REPOS}/widgets/pullrequests/{approved}/mergeability/checks").mock(return_value=page([]))
+    return [
+        respx.post(f"{REPOS}/widgets/pullrequests/{number}/approve").mock(return_value=httpx.Response(200, json={}))
+        for number in (1, 2, 3)
+    ]
+
+
+def _view_state(app: InboxApp) -> tuple[bool, str | None, str]:
+    base = app.screen_stack[0]
+    return base.has_class(FULLSCREEN), base.query_one(PreviewPanel).key, _status_line(app)[1]
+
+
+@respx.mock
+def test_history_back_to_a_full_screen_view_approves_its_pull_request_and_records_no_restore() -> None:
+    # Arrange
+    approvals = _history_mocks(1)
+    app = _app(lambda notify: [replace(ROWS[0], id=number) for number in (1, 2, 3)])
+    notes = _notes(app)
+    # Act
+    seen = asyncio.run(_pressed(app, _view_state, "enter", "escape", "j", "ctrl+o", "a", "ctrl+n", "ctrl+o"))
+    # Assert
+    first, second = "acme/widgets#1", "acme/widgets#2"
+    assert seen == [
+        (True, first, "For you │ ⟲ 2/2"),
+        (False, first, "For you │ ⟲ 3/3"),
+        (False, second, "For you │ ⟲ 3/3"),
+        (True, first, "For you │ ⟲ 2/3"),
+        (True, first, "For you │ ⟲ 2/3"),
+        (False, second, "For you │ ⟲ 3/3"),
+        (True, first, "For you │ ⟲ 2/3"),
+    ]
+    assert [route.called for route in approvals] == [True, False, False]
+    assert notes == ["Done: approve the pull request."]
+
+
+@respx.mock
+def test_history_to_a_pull_request_a_refresh_removed_stays_out_of_full_screen_and_refuses_a_review() -> None:
+    # Arrange
+    approvals = _history_mocks(3)
+    rows = [replace(ROWS[0], id=number) for number in (1, 2, 3)]
+    app = _app(lambda notify: list(rows))
+    notes = _notes(app)
+    # Act
+    seen = asyncio.run(
+        _around_reload(
+            app, rows, lambda app: (*_view_state(app)[:2], _cursor(app)), "enter escape j", "ctrl+o", "a", "j a"
+        )
+    )
+    # Assert
+    second, third = "acme/widgets#2", "acme/widgets#3"
+    assert seen == [(False, second, second), (False, second, second), (False, second, second), (False, third, third)]
+    assert [route.called for route in approvals] == [False, False, True]
+    assert notes == ["#1 is no longer in the list.", MOVED, "Done: approve the pull request."]
+
+
+@respx.mock
+@pytest.mark.parametrize(("keys", "recorded"), [(("]", ""), 2), (("", "]"), 1)], ids=["updated", "appended"])
+def test_history_keeps_the_picked_pull_request_while_a_refresh_moved_the_cursor(
+    keys: tuple[str, str], recorded: int
+) -> None:
+    # Arrange
+    approvals = _history_mocks(2)
+    rows = [replace(ROWS[0], id=number) for number in (1, 2, 3)]
+    app = _app(lambda notify: list(rows))
+    notes = _notes(app)
+    # Act
+    seen = asyncio.run(
+        _around_reload(app, rows, lambda app: [view.key for view in app.history], *keys, "ctrl+o", "ctrl+n", "a")
+    )
+    # Assert
+    first = "acme/widgets#1"
+    assert not any(route.called for route in approvals)
+    assert seen == [[first] * recorded, *[[first, first]] * 4]
+    assert notes == ["#1 is no longer in the list."] * 2 + [MOVED]
+
+
+async def _back_and_approve_queued(app: InboxApp) -> None:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await pilot.press("enter", "escape", "j")
+        await _settle(app, pilot)
+        # Both keys are queued before either is handled, unlike pilot.press.
+        app.post_message(events.Key("ctrl+o", None))
+        app.post_message(events.Key("a", "a"))
+        await _settle(app, pilot)
+
+
+@respx.mock
+def test_a_review_key_queued_behind_a_history_key_approves_the_restored_pull_request() -> None:
+    # Arrange
+    approvals = _history_mocks(1)
+    app = _app(lambda notify: [replace(ROWS[0], id=number) for number in (1, 2, 3)])
+    # Act
+    asyncio.run(_back_and_approve_queued(app))
+    # Assert
+    assert [route.called for route in approvals] == [True, False, False]
 
 
 def _thread_rows(app: InboxApp) -> tuple[int, tuple[str, ...]]:

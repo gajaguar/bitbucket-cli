@@ -55,14 +55,17 @@ def _sequences(*, full: bool, everything: bool) -> list[Entry]:
 # Read from active_bindings, so a key shows only when check_action lets it run, dimmed when it would refuse.
 def entries(screen: Screen[Any], *, everything: bool = False) -> list[Entry]:
     app = screen.app
-    rows = []
+    rows: list[Entry] = []
     for key, (node, binding, enabled, _tooltip) in screen.active_bindings.items():
         on_app = node is app
         # Escape closes the menu, so it would never reach the binding it names.
         hidden = (on_app and not binding.show) or key == "escape"
-        if binding.action in _actions(node) and (everything or not hidden):
+        display = app.get_key_display(binding)
+        # Keys that share one binding and key_display, such as Ctrl+I/Ctrl+N, are one entry.
+        listed = (display, binding.description) in {(row.display, row.description) for row in rows}
+        if binding.action in _actions(node) and (everything or not hidden) and not listed:
             group = _("global") if on_app else _("panel")
-            rows.append(Entry(group, key, app.get_key_display(binding), binding.description, enabled=enabled))
+            rows.append(Entry(group, key, display, binding.description, enabled=enabled))
     if screen is not app.screen_stack[0]:
         return rows
     return rows + _sequences(full=screen.has_class(FULLSCREEN), everything=everything)

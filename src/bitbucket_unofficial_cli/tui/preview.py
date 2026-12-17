@@ -15,6 +15,7 @@ from textual import work
 from textual.binding import Binding
 from textual.containers import Vertical
 from textual.containers import VerticalScroll
+from textual.message import Message
 from textual.widgets import ContentSwitcher
 from textual.widgets import DataTable
 from textual.widgets import Static
@@ -94,6 +95,9 @@ def tab_title(row: InboxRow | None, active: str) -> Text:
 
 
 class PreviewPanel(Vertical):
+    class ViewChanged(Message):
+        pass
+
     def __init__(self, workspace: WorkspaceClient, account: Callable[[], str]) -> None:
         super().__init__(id="panel-3", classes="panel")
         self.workspace = workspace
@@ -145,6 +149,7 @@ class PreviewPanel(Vertical):
         self.schedule()
         if follow:
             self.focus()
+        self.post_message(self.ViewChanged())
 
     def enter_fullscreen(self) -> None:
         if self.row is None:
@@ -153,6 +158,7 @@ class PreviewPanel(Vertical):
         self.screen.add_class(FULLSCREEN)
         self.focus()
         self.refresh_bindings()
+        self.post_message(self.ViewChanged())
 
     def target(self) -> InboxRow | None:
         if self.moved:
@@ -373,6 +379,7 @@ class ReviewArea(Vertical):
             cell = inbox.coordinate_to_cell_key(inbox.cursor_coordinate)
             inbox.post_message(DataTable.RowHighlighted(inbox, inbox.cursor_row, cell.row_key))
         self.refresh_bindings()
+        self.post_message(PreviewPanel.ViewChanged())
 
 
 __all__ = ["FULLSCREEN", "NAMES", "PREVIEW_DELAY", "TABS", "PreviewPanel", "ReviewArea", "summary", "tab_title"]
