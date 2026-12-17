@@ -33,6 +33,7 @@ from bitbucket_unofficial_cli.runtime.exit_codes import ExitCode
 from bitbucket_unofficial_cli.services.inbox import InboxRow
 from bitbucket_unofficial_cli.tui import preview
 from bitbucket_unofficial_cli.tui.app import InboxApp
+from bitbucket_unofficial_cli.tui.detail import TextScreen
 from bitbucket_unofficial_cli.tui.keys import HelpScreen
 from bitbucket_unofficial_cli.tui.keys import WhichKey
 from bitbucket_unofficial_cli.tui.keys import entries
@@ -1015,6 +1016,154 @@ def test_a_review_key_queued_behind_a_history_key_approves_the_restored_pull_req
     asyncio.run(_back_and_approve_queued(app))
     # Assert
     assert [route.called for route in approvals] == [True, False, False]
+
+
+THREE: Final = [replace(ROWS[0], id=number) for number in (1, 2, 3)]
+MERGED: Final = {"id": 1, "title": "Fix it", "state": "OPEN", "source": {"branch": {"name": "fix"}}}
+APPROVE_1: Final = "POST widgets/pullrequests/1/approve"
+MERGE_1: Final = "POST widgets/pullrequests/1/merge"
+
+
+def _writes() -> list[str]:
+    writes: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/2.0/repositories/acme/")
+        last = path.rpartition("/")[2]
+        if request.method != "GET":
+            writes.append(f"{request.method} {path}")
+            return httpx.Response(200, json=MERGED if last == "merge" else {})
+        return httpx.Response(200, json={"id": int(last)}) if last.isdigit() else page([])
+
+    respx.route().mock(side_effect=answer)
+    return writes
+
+
+# Posted back to back, as a paste or keys typed while the app is busy arrive; pilot.press waits between keys.
+def _queue(app: InboxApp, *keys: str) -> None:
+    for key in keys:
+        app.post_message(events.Key(key, {"slash": "/", "space": " "}.get(key, key if len(key) == 1 else None)))
+
+
+async def _queued[T](app: InboxApp, read: Callable[[InboxApp], T], before: str, *keys: str) -> T:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await pilot.press(*before.split())
+        await _settle(app, pilot)
+        _queue(app, *keys)
+        await _settle(app, pilot)
+        return read(app)
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    ("keys", "text"), [("slash a p i", "api"), ("slash m", "m"), ("space slash a", "a")], ids=["api", "m", "menu"]
+)
+def test_keys_queued_behind_slash_type_into_the_search(keys: str, text: str) -> None:
+    # Arrange
+    writes = _writes()
+    app = _app(lambda notify: THREE)
+    # Act
+    seen = asyncio.run(
+        _queued(app, lambda app: (app.typing, app.filters.text, len(app.screen_stack)), "", *keys.split())
+    )
+    # Assert
+    assert seen == (True, text, 1)
+    assert writes == []
+
+
+@respx.mock
+def test_a_review_key_queued_before_a_filter_that_moves_the_cursor_asks_to_pick_again() -> None:
+    # Arrange
+    writes = _writes()
+    app = _app(lambda notify: [THREE[0], replace(THREE[1], draft=True), THREE[2]])
+    notes = _notes(app)
+    # Act
+    seen = asyncio.run(_queued(app, _cursor, "j", "a", "space", "f", "d"))
+    # Assert
+    assert seen == "acme/widgets#1"
+    assert writes == []
+    assert notes == [MOVED]
+
+
+async def _refresh_behind_a_move(app: InboxApp) -> str:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        inbox = app.screen_stack[0].query_one("#inbox", DataTable)
+        # What `j j` does; the refresh lands before the RowHighlighted of the moves is handled.
+        inbox.action_cursor_down()
+        inbox.action_cursor_down()
+        app._loaded(THREE[:2])  # ruff: ignore[private-member-access]
+        _queue(app, "a")
+        await _settle(app, pilot)
+        return _cursor(app)
+
+
+@respx.mock
+def test_a_review_key_after_a_refresh_removed_the_row_the_cursor_moved_to_asks_to_pick_again() -> None:
+    # Arrange
+    writes = _writes()
+    app = _app(lambda notify: THREE)
+    notes = _notes(app)
+    # Act
+    seen = asyncio.run(_refresh_behind_a_move(app))
+    # Assert
+    assert seen == "acme/widgets#1"
+    assert writes == []
+    assert notes == [MOVED]
+
+
+@respx.mock
+def test_keys_queued_behind_enter_act_on_the_full_screen_pull_request() -> None:
+    # Arrange
+    writes = _writes()
+    app = _app(lambda notify: THREE)
+    # Act
+    seen = asyncio.run(_queued(app, lambda app: _view_state(app)[:2], "", "enter", "j", "a"))
+    # Assert
+    assert seen == (True, "acme/widgets#1")
+    assert writes == [APPROVE_1]
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    ("keys", "expected"), [("enter enter", [MERGE_1]), ("enter escape", [])], ids=["enter", "escape"]
+)
+def test_a_second_key_queued_on_the_merge_prompt_closes_it_once(keys: str, expected: list[str]) -> None:
+    # Arrange
+    writes = _writes()
+    app = _app(lambda notify: THREE)
+    # Act
+    seen = asyncio.run(_queued(app, lambda app: len(app.screen_stack), "m", *keys.split()))
+    # Assert
+    assert seen == 1
+    assert writes == expected
+
+
+async def _text_prompt(app: InboxApp, *keys: str) -> tuple[list[str | None], int]:
+    answers: list[str | None] = []
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        app.push_screen(TextScreen("Text", "hi"), answers.append)
+        await _settle(app, pilot)
+        _queue(app, *keys)
+        await _settle(app, pilot)
+        return answers, len(app.screen_stack)
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    ("keys", "expected"), [("enter enter", ["hi"]), ("enter escape", [None])], ids=["enter", "escape"]
+)
+def test_a_second_key_queued_on_a_text_prompt_closes_it_once(keys: str, expected: list[str | None]) -> None:
+    # Arrange
+    writes = _writes()
+    app = _app(lambda notify: THREE)
+    # Act
+    seen = asyncio.run(_text_prompt(app, *keys.split()))
+    # Assert
+    assert seen == (expected, 1)
+    assert writes == []
 
 
 def _thread_rows(app: InboxApp) -> tuple[int, tuple[str, ...]]:
