@@ -90,7 +90,7 @@ Each phase is one minor release, as
 | 4     | Delivered in `1.7.0`: custom pipelines, repository and branch pickers, variables, confirmation, the run view                        |
 | 5     | Delivered in `1.8.0`: gruvbox theme, `_()` strings, panels `[1]`-`[4]` with their focus keys, the status line                       |
 | 6     | Delivered in `1.9.0`: inbox in panel `[2]` as To review, Yours and Recently closed sections, filters under `Space f`, `/` as a mode |
-| 7     | Preview in panel `[3]`: Summary, Threads, Tasks and CI tabs, full screen on Enter, review keys from the list                        |
+| 7     | Delivered in `1.10.0`: panel `[3]` tabs Summary, Threads, Tasks and CI, full screen on Enter, review keys from the list             |
 | 8     | MVP of the redesign: which-key menu on `Space`, the `:` palette, `Ctrl+O` and `Ctrl+I` history, `?` help                            |
 
 Phases 5 to 8 replace the screens of phases 1 to 4 one by one; each release
@@ -244,6 +244,47 @@ languages.
   the next keys, and a filters line at the top of panel `[2]` shows which
   filters are active. `z` and `Space` swallow the next key when it is not part
   of a sequence.
+
+## Phase 7 decisions
+
+- **Tabs.** Panel `[3]` carries the tabs Summary, Threads, Tasks and CI in its
+  title, the active one in bold. `[` and `]` switch them, and `t` and `T` show
+  Threads and Tasks while the focus stays in the list. Only the active tab
+  loads.
+- **Keys.** The review keys work from the list: `a` approves, `u` withdraws the
+  approval, `c` requests changes, `x` withdraws the request and `m` merges. In
+  Threads, `u` reopens a thread, `s` resolves it, `n` adds one, `r` replies, and
+  `e` and `d` edit and delete the user's own comments. In Tasks, `u` reopens a task
+  and `n` adds one. Enter expands a thread with replies in Threads, opens the
+  steps of a pipeline in CI and does nothing in Tasks. `e`, `s` and `d` do
+  nothing outside those two tables, and `r` refreshes the inbox outside Threads.
+  In panel `[3]`, `j` and `k` move the focused table or the Summary.
+- **Full screen.** Enter on a pull request makes panel `[3]` fill the screen,
+  and Enter on a section header does nothing. Esc brings the list back with the
+  focus on the same row, and a kept search text stays. `[`, `]` and `t` still
+  switch tabs there, and the status line reads `PREVIEW`.
+- **Loading.** Each highlight restarts a 0.3 s timer, and only its expiry loads,
+  so holding `j` sends nothing until the cursor rests. Loads run in one
+  exclusive worker group. A result whose pull request or tab is no longer the
+  one shown is dropped. Results are cached per pull request and tab until the
+  next inbox reload, so returning to a row costs no request. An error is
+  notified, and a rate limit shows the wait without a retry.
+- **Safety.** The target of a review or merge key is the pull request the
+  preview shows when the key is pressed, and the merge prompt names it. On a
+  section header or a RECENTLY CLOSED row the review and merge keys are disabled
+  in the footer and send nothing, while the tabs still load. When a refresh
+  removes the shown row and moves the cursor, the review keys refuse with "The
+  list changed; move the cursor to pick a pull request." until the cursor moves
+  or Enter is pressed. After an approval, a request or a withdrawal, the cached
+  Summary is dropped and reloads when the Summary tab is shown. After a merge
+  the inbox reloads once.
+- **Replaced.** `PullRequestScreen`, `ThreadsScreen` and `TasksScreen` are gone:
+  their content is now the tabs of panel `[3]`, and the editor base they shared
+  moved with them. `StepsScreen`, `LogScreen` and `MergeScreen` stay as pushed
+  screens, because the CI tab and the merge key still use them.
+- **Not shown.** The inbox has no CI counts and no comment text, so the Summary
+  shows CI as its worst state, not as "3/3", and it does not quote the last
+  comment.
 
 ## Redesign decisions
 

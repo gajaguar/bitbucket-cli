@@ -1,5 +1,13 @@
 # Directory Update Log
 
+## 2026-12-17
+
+* **Change**: [`tui-roadmap.md`](tui-roadmap.md) marks phase 7 delivered in
+  `1.10.0` and records its decisions: the tabs, the keys per tab, full screen,
+  loading, the safety of review keys, what was replaced and what is not shown.
+* **Change**: [`coverage.md`](coverage.md) adds the 1.10.0 `bitbucket tui` row:
+  preview tabs, full screen and review keys from the list.
+
 ## 2026-12-15
 
 * **Change**: [`tui-roadmap.md`](tui-roadmap.md) records that a mouse click on
