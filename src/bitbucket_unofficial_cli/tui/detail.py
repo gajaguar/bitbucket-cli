@@ -94,12 +94,15 @@ class MergeScreen(ModalScreen[tuple[str, str] | None]):
     def on_input_changed(event: Input.Changed) -> None:
         event.stop()
 
+    # Enter and Esc queued in one batch both close the prompt; the second must not pop the inbox.
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()
-        self.dismiss((str(self.query_one(Select).value), event.value))
+        if self.is_active:
+            self.dismiss((str(self.query_one(Select).value), event.value))
 
     def action_cancel(self) -> None:
-        self.dismiss(None)
+        if self.is_active:
+            self.dismiss(None)
 
 
 class StepsScreen(BitbucketScreen):
@@ -183,10 +186,12 @@ class TextScreen(ModalScreen[str | None]):
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()
-        self.dismiss(event.value.strip() or None)
+        if self.is_active:
+            self.dismiss(event.value.strip() or None)
 
     def action_cancel(self) -> None:
-        self.dismiss(None)
+        if self.is_active:
+            self.dismiss(None)
 
 
 __all__ = ["BitbucketScreen", "LogScreen", "MergeScreen", "StepsScreen", "TextScreen", "detail_text"]
