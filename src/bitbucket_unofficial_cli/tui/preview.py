@@ -15,6 +15,7 @@ from textual import work
 from textual.binding import Binding
 from textual.containers import Vertical
 from textual.containers import VerticalScroll
+from textual.message import Message
 from textual.widgets import ContentSwitcher
 from textual.widgets import DataTable
 from textual.widgets import Static
@@ -94,6 +95,9 @@ def tab_title(row: InboxRow | None, active: str) -> Text:
 
 
 class PreviewPanel(Vertical):
+    class ViewChanged(Message):
+        pass
+
     def __init__(self, workspace: WorkspaceClient, account: Callable[[], str]) -> None:
         super().__init__(id="panel-3", classes="panel")
         self.workspace = workspace
@@ -128,6 +132,10 @@ class PreviewPanel(Vertical):
         self.query_one(f"#{self.tab}").focus(scroll_visible)
         return self
 
+    # Immediate, unlike focus(): a key queued behind this one must see the new focus.
+    def take_focus(self) -> None:
+        self.screen.set_focus(self.query_one(f"#{self.tab}"))
+
     def show(self, row: InboxRow | None) -> None:
         self.row = row
         # The highlights a refresh queues land on the row it moved to; only another row is the user's move.
@@ -144,15 +152,17 @@ class PreviewPanel(Vertical):
         self.paint()
         self.schedule()
         if follow:
-            self.focus()
+            self.take_focus()
+        self.post_message(self.ViewChanged())
 
     def enter_fullscreen(self) -> None:
         if self.row is None:
             return
         self.moved = False
         self.screen.add_class(FULLSCREEN)
-        self.focus()
+        self.take_focus()
         self.refresh_bindings()
+        self.post_message(self.ViewChanged())
 
     def target(self) -> InboxRow | None:
         if self.moved:
@@ -235,6 +245,7 @@ class PreviewPanel(Vertical):
         self.cache[token] = result
         if token == (self.key, self.tab):
             self.paint()
+            self.post_message(self.ViewChanged())
 
     # The SDK client is synchronous, so every Bitbucket call runs in a worker thread.
     @work(thread=True, group="actions")
@@ -367,12 +378,13 @@ class ReviewArea(Vertical):
         self.screen.remove_class(FULLSCREEN)
         if key is not None and key in inbox.rows:
             inbox.move_cursor(row=inbox.get_row_index(key))
-        inbox.focus()
+        self.screen.set_focus(inbox)
         # The preview stayed pinned while full screen; this repaints it from the row under the cursor.
         if inbox.row_count:
             cell = inbox.coordinate_to_cell_key(inbox.cursor_coordinate)
             inbox.post_message(DataTable.RowHighlighted(inbox, inbox.cursor_row, cell.row_key))
         self.refresh_bindings()
+        self.post_message(PreviewPanel.ViewChanged())
 
 
 __all__ = ["FULLSCREEN", "NAMES", "PREVIEW_DELAY", "TABS", "PreviewPanel", "ReviewArea", "summary", "tab_title"]

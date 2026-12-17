@@ -2,6 +2,13 @@
 
 ## 2026-12-17
 
+* **Change**: [`tui-roadmap.md`](tui-roadmap.md) marks phase 8 delivered in
+  `1.11.0` and records its decisions: the which-key menu, dimmed and absent
+  keys, help, the palette and its lack of review commands, the history, and
+  the Esc fix on pushed screens.
+* **Change**: [`coverage.md`](coverage.md) adds the 1.11.0 `bitbucket tui` row:
+  which-key menu, help, palette and history.
+
 * **Change**: [`tui-roadmap.md`](tui-roadmap.md) marks phase 7 delivered in
   `1.10.0` and records its decisions: the tabs, the keys per tab, full screen,
   loading, the safety of review keys, what was replaced and what is not shown.

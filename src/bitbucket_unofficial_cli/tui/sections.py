@@ -36,7 +36,7 @@ FILTER_LABELS: Final = {
 }
 PREFIXES: Final = frozenset({"space", "space f", "z"})
 HINTS: Final = {
-    "space": _("Space: f filters"),
+    "space": _("Space"),
     "space f": _("Space f: m my-review · b builds · t tasks · d no-drafts"),
     "z": _("z: a fold"),
 }

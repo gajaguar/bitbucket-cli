@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import sys
 import threading
@@ -18,7 +19,9 @@ from bitbucket import NO_RETRY
 from bitbucket import BitbucketClient
 from bitbucket import ClientOptions
 from bitbucket.errors import RateLimitError
+from rich.console import Console
 from rich.text import Text
+from textual import events
 from textual.widgets import ContentSwitcher
 from textual.widgets import DataTable
 from textual.widgets import Log
@@ -30,6 +33,9 @@ from bitbucket_unofficial_cli.runtime.exit_codes import ExitCode
 from bitbucket_unofficial_cli.services.inbox import InboxRow
 from bitbucket_unofficial_cli.tui import preview
 from bitbucket_unofficial_cli.tui.app import InboxApp
+from bitbucket_unofficial_cli.tui.keys import HelpScreen
+from bitbucket_unofficial_cli.tui.keys import WhichKey
+from bitbucket_unofficial_cli.tui.keys import entries
 from bitbucket_unofficial_cli.tui.preview import FULLSCREEN
 from bitbucket_unofficial_cli.tui.preview import PreviewPanel
 from bitbucket_unofficial_cli.tui.preview import ReviewArea
@@ -268,6 +274,30 @@ async def _run_custom(app: InboxApp) -> list[str]:
         return [str(app.screen.query_one(DataTable).get_row_at(0)[0])]
 
 
+async def _escape_pushed(app: InboxApp) -> tuple[int, int, int]:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await pilot.press("escape")
+        base = len(app.screen_stack)
+        await pilot.press("p")
+        await _settle(app, pilot)
+        pushed = len(app.screen_stack)
+        await pilot.press("escape")
+        await _settle(app, pilot)
+        return base, pushed, len(app.screen_stack)
+
+
+@respx.mock
+def test_escape_closes_a_pushed_screen_but_never_the_base_screen() -> None:
+    # Arrange
+    respx.get(REPOS).mock(return_value=page([{"full_name": "acme/widgets"}]))
+    app = _app(lambda notify: [])
+    # Act
+    base, pushed, after = asyncio.run(_escape_pushed(app))
+    # Assert
+    assert (base, pushed, after) == (1, 2, 1)
+
+
 @respx.mock
 def test_a_custom_pipeline_runs_only_after_its_name_is_typed() -> None:
     # Arrange
@@ -371,9 +401,9 @@ def test_the_status_line_names_the_panel_and_the_filter() -> None:
     # Assert
     assert status == [
         ("LIST", "For you"),
-        ("PREVIEW", "For you"),
-        ("LIST", "For you │ /"),
-        ("LIST", "For you │ /g 1/2"),
+        ("PREVIEW", "For you │ ⟲ 2/2"),
+        ("LIST", "For you │ ⟲ 2/2 │ /"),
+        ("LIST", "For you │ ⟲ 2/2 │ /g 1/2"),
     ]
 
 
@@ -671,6 +701,29 @@ def test_space_f_d_excludes_drafts_and_a_bare_d_does_nothing() -> None:
     assert seen == [(False, 11), (True, 10), (True, 10)]
 
 
+def _menu(app: InboxApp) -> tuple[bool, bool, str]:
+    base = app.screen_stack[0]
+    return base.query_one(WhichKey).display, base.has_class(FULLSCREEN), _cursor(app)
+
+
+def test_space_opens_the_menu_and_escape_or_another_key_only_closes_it() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, _menu, "space", "escape", "space", "j", "enter", "space", "escape"))
+    # Assert
+    row = "acme/widgets#11"
+    assert seen == [
+        (True, False, row),
+        (False, False, row),
+        (True, False, row),
+        (False, False, row),
+        (False, True, row),
+        (True, True, row),
+        (False, True, row),
+    ]
+
+
 def test_a_control_key_still_quits_during_a_search() -> None:
     # Arrange
     app = _app(lambda notify: PILOT_ROWS)
@@ -864,6 +917,106 @@ def test_a_review_key_on_a_row_a_refresh_moved_the_cursor_to_asks_to_pick_again(
     assert notes == [MOVED, "Done: approve the pull request."]
 
 
+def _history_mocks(approved: int) -> list[respx.Route]:
+    respx.get(f"{REPOS}/widgets/pullrequests/{approved}").mock(return_value=httpx.Response(200, json={"id": approved}))
+    respx.get(f"{REPOS}/widgets/pullrequests/{approved}/mergeability/checks").mock(return_value=page([]))
+    return [
+        respx.post(f"{REPOS}/widgets/pullrequests/{number}/approve").mock(return_value=httpx.Response(200, json={}))
+        for number in (1, 2, 3)
+    ]
+
+
+def _view_state(app: InboxApp) -> tuple[bool, str | None, str]:
+    base = app.screen_stack[0]
+    return base.has_class(FULLSCREEN), base.query_one(PreviewPanel).key, _status_line(app)[1]
+
+
+@respx.mock
+def test_history_back_to_a_full_screen_view_approves_its_pull_request_and_records_no_restore() -> None:
+    # Arrange
+    approvals = _history_mocks(1)
+    app = _app(lambda notify: [replace(ROWS[0], id=number) for number in (1, 2, 3)])
+    notes = _notes(app)
+    # Act
+    seen = asyncio.run(_pressed(app, _view_state, "enter", "escape", "j", "ctrl+o", "a", "ctrl+n", "ctrl+o"))
+    # Assert
+    first, second = "acme/widgets#1", "acme/widgets#2"
+    assert seen == [
+        (True, first, "For you │ ⟲ 2/2"),
+        (False, first, "For you │ ⟲ 3/3"),
+        (False, second, "For you │ ⟲ 3/3"),
+        (True, first, "For you │ ⟲ 2/3"),
+        (True, first, "For you │ ⟲ 2/3"),
+        (False, second, "For you │ ⟲ 3/3"),
+        (True, first, "For you │ ⟲ 2/3"),
+    ]
+    assert [route.called for route in approvals] == [True, False, False]
+    assert notes == ["Done: approve the pull request."]
+
+
+@respx.mock
+def test_history_to_a_pull_request_a_refresh_removed_stays_out_of_full_screen_and_refuses_a_review() -> None:
+    # Arrange
+    approvals = _history_mocks(3)
+    rows = [replace(ROWS[0], id=number) for number in (1, 2, 3)]
+    app = _app(lambda notify: list(rows))
+    notes = _notes(app)
+    # Act
+    seen = asyncio.run(
+        _around_reload(
+            app, rows, lambda app: (*_view_state(app)[:2], _cursor(app)), "enter escape j", "ctrl+o", "a", "j a"
+        )
+    )
+    # Assert
+    second, third = "acme/widgets#2", "acme/widgets#3"
+    assert seen == [(False, second, second), (False, second, second), (False, second, second), (False, third, third)]
+    assert [route.called for route in approvals] == [False, False, True]
+    assert notes == ["#1 is no longer in the list.", MOVED, "Done: approve the pull request."]
+
+
+@respx.mock
+@pytest.mark.parametrize(("keys", "recorded"), [(("]", ""), 2), (("", "]"), 1)], ids=["updated", "appended"])
+def test_history_keeps_the_picked_pull_request_while_a_refresh_moved_the_cursor(
+    keys: tuple[str, str], recorded: int
+) -> None:
+    # Arrange
+    approvals = _history_mocks(2)
+    rows = [replace(ROWS[0], id=number) for number in (1, 2, 3)]
+    app = _app(lambda notify: list(rows))
+    notes = _notes(app)
+    # Act
+    seen = asyncio.run(
+        _around_reload(app, rows, lambda app: [view.key for view in app.history], *keys, "ctrl+o", "ctrl+n", "a")
+    )
+    # Assert
+    first = "acme/widgets#1"
+    assert not any(route.called for route in approvals)
+    assert seen == [[first] * recorded, *[[first, first]] * 4]
+    assert notes == ["#1 is no longer in the list."] * 2 + [MOVED]
+
+
+async def _back_and_approve_queued(app: InboxApp) -> None:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await pilot.press("enter", "escape", "j")
+        await _settle(app, pilot)
+        # Both keys are queued before either is handled, unlike pilot.press.
+        app.post_message(events.Key("ctrl+o", None))
+        app.post_message(events.Key("a", "a"))
+        await _settle(app, pilot)
+
+
+@respx.mock
+def test_a_review_key_queued_behind_a_history_key_approves_the_restored_pull_request() -> None:
+    # Arrange
+    approvals = _history_mocks(1)
+    app = _app(lambda notify: [replace(ROWS[0], id=number) for number in (1, 2, 3)])
+    # Act
+    asyncio.run(_back_and_approve_queued(app))
+    # Assert
+    assert [route.called for route in approvals] == [True, False, False]
+
+
 def _thread_rows(app: InboxApp) -> tuple[int, tuple[str, ...]]:
     table = app.query_one("#threads", DataTable)
     return table.row_count, tuple(str(cell) for cell in table.get_row_at(0))
@@ -981,3 +1134,522 @@ def test_the_threads_and_tasks_tabs_act_on_their_own_rows_and_never_on_the_searc
     assert json.loads(tasks.calls.last.request.content) == {"content": {"raw": "todo"}}
     assert (reopened.called, unapproved.called) == (True, False)
     assert notes == ["Thread added.", "Reply added.", "Thread reopened.", "Task added."]
+
+
+async def _palette(app: InboxApp, pilot: Pilot[None], query: str, hits: int = 1) -> None:
+    await pilot.press("ctrl+p", *query)
+    await _until(app, pilot, lambda: app.screen.query_one("CommandList").option_count >= hits)
+    await _settle(app, pilot)
+    await pilot.press("enter")
+    await _settle(app, pilot)
+
+
+async def _jump_and_approve(app: InboxApp) -> tuple[bool, str | None, int, int, int]:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await pilot.press("enter")
+        await _settle(app, pilot)
+        await _palette(app, pilot, "#3")
+        base = app.screen_stack[0]
+        state = (base.has_class(FULLSCREEN), _cursor(app), _panel(app), len(app.screen_stack), len(app.history))
+        await pilot.press("a")
+        await _settle(app, pilot)
+        return state
+
+
+@respx.mock
+def test_the_palette_jumps_to_a_pull_request_by_number_and_a_approves_it() -> None:
+    # Arrange
+    approvals = _history_mocks(3)
+    app = _app(lambda notify: [replace(ROWS[0], id=number) for number in (1, 2, 3)])
+    # Act
+    state = asyncio.run(_jump_and_approve(app))
+    # Assert
+    assert state == (False, "acme/widgets#3", 2, 1, 3)
+    assert [route.called for route in approvals] == [False, False, True]
+
+
+async def _command_titles(app: InboxApp, *keys: str) -> list[str]:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await pilot.press(*keys)
+        await _settle(app, pilot)
+        return sorted(command.title for command in app.get_system_commands(app.screen_stack[0]))
+
+
+def test_the_palette_lists_the_system_commands_and_no_review_command() -> None:
+    # Arrange
+    refreshing = InboxApp(
+        lambda notify: ROWS, TuiSettings(refresh_interval=0, refresh_key=True), _workspace(), lambda: ME
+    )
+    # Act
+    plain = asyncio.run(_command_titles(_app(lambda notify: ROWS)))
+    full = asyncio.run(_command_titles(refreshing, "enter"))
+    # Assert
+    shared = ["Keys", "Quit", "Run pipeline", "Screenshot", "Theme"]
+    filters = [f"Filter: {name}" for name in ("builds✓", "my-review", "no-drafts", "tasks")]
+    assert plain == sorted([*shared, *filters])
+    assert full == sorted([*shared, "Refresh"])
+
+
+REVIEW_KEYS: Final = ["c Request changes", "x Withdraw request", "m Merge", "[ Previous tab", "] Next tab"]
+TAB_KEYS: Final = ["t Threads", "T Tasks"]
+GLOBAL_KEYS: Final = ["/ Search", "? Keys", "p Run pipeline", "q Quit"]
+SEQUENCES: Final = ["f Filters", "Space Command palette"]
+SUMMARY_KEYS: Final = ["a Approve", "u Withdraw approval", *REVIEW_KEYS, *TAB_KEYS]
+TABLE_KEYS: Final = ["a Approve", *REVIEW_KEYS, *TAB_KEYS]
+
+
+def _menu_keys(app: InboxApp) -> list[str]:
+    return [
+        f"{'' if entry.enabled else '~'}{entry.display} {entry.description}" for entry in entries(app.screen_stack[0])
+    ]
+
+
+@pytest.mark.parametrize(
+    ("keys", "expected"),
+    [
+        ("2", [*SUMMARY_KEYS, *GLOBAL_KEYS, *SEQUENCES]),
+        ("3", [*SUMMARY_KEYS, "⏎ Full screen", *GLOBAL_KEYS, *SEQUENCES]),
+        ("] 3", ["n New thread", "r Reply", "s Resolve", "u Reopen", *TABLE_KEYS, *GLOBAL_KEYS, *SEQUENCES]),
+        (
+            "] ] 3",
+            ["n New task", "e Edit", "s Resolve", "u Reopen", "d Delete", *TABLE_KEYS, *GLOBAL_KEYS, *SEQUENCES],
+        ),
+        ("] ] ] 3", [*SUMMARY_KEYS, *GLOBAL_KEYS, *SEQUENCES]),
+        ("1", [*GLOBAL_KEYS, *SEQUENCES]),
+        ("4", [*GLOBAL_KEYS, *SEQUENCES]),
+        ("enter", [*SUMMARY_KEYS, "⏎ Full screen", "? Keys", "p Run pipeline", "q Quit", "Space Command palette"]),
+    ],
+    ids=["list", "summary", "threads", "tasks", "ci", "navigation", "repositories", "full screen"],
+)
+def test_the_menu_lists_the_keys_of_the_focused_panel(keys: str, expected: list[str]) -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, _menu_keys, keys))
+    # Assert
+    assert seen == [expected]
+
+
+@pytest.mark.parametrize("path", ["j j j j j j", "j j j j j j j j j z a j"], ids=["section header", "closed row"])
+def test_the_review_keys_are_dimmed_not_hidden_on_a_header_and_a_closed_row(path: str) -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    (seen,) = asyncio.run(_pressed(app, _menu_keys, path))
+    # Assert
+    dimmed = [key for key in seen if key.startswith("~")]
+    assert dimmed == ["~a Approve", "~u Withdraw approval", "~c Request changes", "~x Withdraw request", "~m Merge"]
+    assert "] Next tab" in seen
+
+
+@respx.mock
+def test_edit_and_delete_are_listed_on_my_comment_and_absent_on_someone_elses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Arrange
+    monkeypatch.setattr(preview, "PREVIEW_DELAY", 0)
+    prs = f"{REPOS}/gadgets/pullrequests/2"
+    respx.get(prs).mock(return_value=httpx.Response(200, json={"id": 2, "source": {"branch": {"name": "add"}}}))
+    respx.get(f"{prs}/mergeability/checks").mock(return_value=page([]))
+    respx.get(f"{REPOS}/gadgets/pipelines").mock(return_value=page([]))
+    respx.get(f"{prs}/tasks").mock(return_value=page([]))
+    comments = [
+        {"id": 1, "content": {"raw": "Why?"}, "user": {"uuid": "{ann}", "display_name": "Ann"}},
+        {"id": 2, "content": {"raw": "So"}, "user": {"uuid": ME, "display_name": "Me"}, "parent": {"id": 1}},
+    ]
+    respx.get(f"{prs}/comments").mock(return_value=page(comments))
+    app = _app(lambda notify: ROWS[1:])
+    # Act
+    others, mine = asyncio.run(_pressed(app, _menu_keys, "] 3", "enter j"))
+    # Assert
+    assert not {"e Edit mine", "d Delete mine"} & set(others)
+    assert {"e Edit mine", "d Delete mine"} <= set(mine)
+
+
+@pytest.mark.parametrize("keys", ["] 3", "] ] 3"], ids=["threads", "tasks"])
+def test_withdraw_approval_is_not_listed_under_the_thread_and_task_tables(keys: str) -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    (seen,) = asyncio.run(_pressed(app, _menu_keys, keys))
+    # Assert
+    assert not [key for key in seen if "Withdraw approval" in key]
+    assert "u Reopen" in seen
+
+
+def _screen(app: InboxApp) -> tuple[str, int, bool]:
+    return type(app.screen).__name__, len(app.screen_stack), app._exit  # ruff: ignore[private-member-access]
+
+
+@pytest.mark.parametrize("keys", ["space space", "colon", "ctrl+p"])
+def test_the_palette_opens_from_space_space_colon_and_ctrl_p_and_escape_closes_it(keys: str) -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, _screen, keys, "escape"))
+    # Assert
+    assert seen == [("CommandPalette", 2, False), ("Screen", 1, False)]
+
+
+@pytest.mark.parametrize("closing", ["escape", "question_mark", "q"])
+def test_the_help_opens_on_a_question_mark_and_closes_without_quitting(closing: str) -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, _screen, "question_mark", closing))
+    # Assert
+    assert seen == [(HelpScreen.__name__, 2, False), ("Screen", 1, False)]
+
+
+@respx.mock
+def test_the_help_opens_on_top_of_a_pushed_screen_and_closes_back_to_it() -> None:
+    # Arrange
+    respx.get(REPOS).mock(return_value=page([{"full_name": "acme/widgets"}]))
+    app = _app(lambda notify: [])
+    # Act
+    seen = asyncio.run(_pressed(app, _screen, "p", "question_mark", "escape", "escape"))
+    # Assert
+    assert [(name, depth) for name, depth, _quit in seen] == [
+        ("RepositoriesScreen", 2),
+        ("HelpScreen", 3),
+        ("RepositoriesScreen", 2),
+        ("Screen", 1),
+    ]
+
+
+def _where(app: InboxApp) -> tuple[int, str, bool, str, str]:
+    base = app.screen_stack[0]
+    return (
+        _panel(app),
+        base.query_one(PreviewPanel).tab,
+        base.has_class(FULLSCREEN),
+        _cursor(app),
+        _status_line(app)[1],
+    )
+
+
+def test_history_walks_back_and_forward_over_panel_tab_and_full_screen() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    row = "acme/widgets#11"
+    back, forward = ["ctrl+o"] * 4, ["ctrl+n"] * 4
+    # Act
+    seen = asyncio.run(_pressed(app, _where, "3", "]", "2", "enter", *back, *forward))
+    # Assert
+    assert seen == [
+        (3, "summary", False, row, "For you │ ⟲ 2/2"),
+        (3, "threads", False, row, "For you │ ⟲ 3/3"),
+        (2, "threads", False, row, "For you │ ⟲ 4/4"),
+        (3, "threads", True, row, "For you │ ⟲ 5/5"),
+        (2, "threads", False, row, "For you │ ⟲ 4/5"),
+        (3, "threads", False, row, "For you │ ⟲ 3/5"),
+        (3, "summary", False, row, "For you │ ⟲ 2/5"),
+        (2, "summary", False, row, "For you │ ⟲ 1/5"),
+        (3, "summary", False, row, "For you │ ⟲ 2/5"),
+        (3, "threads", False, row, "For you │ ⟲ 3/5"),
+        (2, "threads", False, row, "For you │ ⟲ 4/5"),
+        (3, "threads", True, row, "For you │ ⟲ 5/5"),
+    ]
+
+
+def test_history_back_to_a_pull_request_hidden_by_a_toggled_filter_keeps_the_cursor_and_says_so() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    notes = _notes(app)
+    # Act
+    seen = asyncio.run(_pressed(app, _where, "j", "3", "space f d", "ctrl+o"))
+    # Assert
+    first = "acme/widgets#11"
+    assert seen == [
+        (2, "summary", False, "acme/widgets#12", "For you"),
+        (3, "summary", False, "acme/widgets#12", "For you │ ⟲ 2/2"),
+        (3, "summary", False, first, "For you │ ⟲ 2/2"),
+        (2, "summary", False, first, "For you │ ⟲ 1/2"),
+    ]
+    assert notes == ["#12 is no longer in the list."]
+
+
+def test_history_back_unfolds_the_section_of_the_pull_request() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(
+        _pressed(
+            app,
+            lambda app: (_panel(app), _cursor(app), sorted(app.folded)),
+            "j j j j j j j",
+            "3",
+            "2",
+            "z a",
+            "ctrl+o",
+        )
+    )
+    # Assert
+    assert seen == [
+        (2, "acme/widgets#21", ["closed"]),
+        (3, "acme/widgets#21", ["closed"]),
+        (2, "acme/widgets#21", ["closed"]),
+        (2, "section:yours", ["closed", "yours"]),
+        (3, "acme/widgets#21", ["closed"]),
+    ]
+
+
+def test_history_back_clears_a_search_text_that_hides_the_pull_request() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, _filter_cursor, "slash r e t r y enter", "ctrl+o"))
+    # Assert
+    assert seen == [("acme/widgets#14", "retry"), ("acme/widgets#11", "")]
+
+
+def _filter_cursor(app: InboxApp) -> tuple[str, str]:
+    return _cursor(app), app.filters.text
+
+
+def test_tab_cycles_the_panels_and_never_goes_forward_in_the_history() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, _where, "4", "ctrl+o", "tab"))
+    # Assert
+    row = "acme/widgets#11"
+    assert seen == [
+        (4, "summary", False, row, "For you │ ⟲ 2/2"),
+        (2, "summary", False, row, "For you │ ⟲ 1/2"),
+        (3, "summary", False, row, "For you │ ⟲ 2/2"),
+    ]
+
+
+async def _repository_hit(app: InboxApp) -> tuple[str, int, list[str]]:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await pilot.press("3")
+        await _palette(app, pilot, "acme/gadgets", hits=2)
+        return app.filters.text, _panel(app), app.keys
+
+
+async def _number_hit(app: InboxApp, query: str) -> str:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _palette(app, pilot, query, hits=2)
+        return _cursor(app)
+
+
+@respx.mock
+def test_the_palette_filters_by_repository_like_a_search_and_focuses_the_list() -> None:
+    # Arrange
+    app = _app(lambda notify: ROWS)
+    # Act
+    text, panel, keys = asyncio.run(_repository_hit(app))
+    # Assert
+    assert (text, panel) == ("acme/gadgets", 2)
+    assert [key for key in keys if not key.startswith("section:")] == ["acme/gadgets#2"]
+
+
+@pytest.mark.parametrize(("ids", "query", "landed"), [((123, 12), "#12", 12), ((11, 1), "#1", 1)])
+def test_the_palette_ranks_the_exact_number_before_a_longer_one_that_starts_with_it(
+    ids: tuple[int, int], query: str, landed: int
+) -> None:
+    # Arrange
+    app = _app(lambda notify: [replace(ROWS[0], id=number, title="Alpha") for number in ids])
+    # Act
+    cursor = asyncio.run(_number_hit(app, query))
+    # Assert
+    assert cursor == f"acme/widgets#{landed}"
+
+
+@respx.mock
+@pytest.mark.parametrize("path", ["j j j j j j", "j j j j j j j j j z a j"], ids=["section header", "closed row"])
+def test_space_a_on_a_header_or_a_closed_row_sends_nothing_and_the_menu_dims_a(path: str) -> None:
+    # Arrange
+    approvals = respx.post(url__regex=r"/approve$").mock(return_value=httpx.Response(200, json={}))
+    app = _app(lambda notify: PILOT_ROWS)
+    notes = _notes(app)
+    # Act
+    seen = asyncio.run(_pressed(app, lambda app: ("~a Approve" in _menu_keys(app), _menu(app)[0]), path, "space", "a"))
+    # Assert
+    assert seen == [(True, False), (True, True), (True, False)]
+    assert not approvals.called
+    assert notes == []
+
+
+def test_space_m_opens_the_merge_prompt_of_the_pull_request_on_screen() -> None:
+    # Arrange
+    app = _app(lambda notify: ROWS)
+    # Act
+    seen = asyncio.run(
+        _pressed(app, lambda app: (len(app.screen_stack), getattr(app.screen, "prompt", "")), "j", "space m")
+    )
+    # Assert
+    assert seen == [(1, ""), (2, "#2 Add it")]
+
+
+async def _back_and_withdraw_queued(app: InboxApp) -> None:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await pilot.press("]", "3", "2")
+        await _settle(app, pilot)
+        # Both keys are queued before either is handled, unlike pilot.press.
+        for key in ("ctrl+o", "u"):
+            app.post_message(events.Key(key, key if len(key) == 1 else None))
+        await _settle(app, pilot)
+
+
+@respx.mock
+def test_keys_posted_back_to_back_after_ctrl_o_act_on_the_restored_focus_and_send_nothing() -> None:
+    # Arrange
+    withdrawals = respx.delete(url__regex=r"/approve$").mock(return_value=httpx.Response(200, json={}))
+    respx.get(url__regex=r"/pullrequests/1$").mock(return_value=httpx.Response(200, json={"id": 1}))
+    respx.get(url__regex=r"/(mergeability/checks|comments|tasks|pipelines)$").mock(return_value=page([]))
+    app = _app(lambda notify: [replace(ROWS[0], id=number) for number in (1, 2, 3)])
+    # Act
+    asyncio.run(_back_and_withdraw_queued(app))
+    # Assert
+    assert not withdrawals.called
+
+
+def _help_text(app: InboxApp) -> str:
+    table = app.screen.query_one(DataTable)
+    return "\n".join(" ".join(str(cell) for cell in table.get_row_at(row)) for row in range(table.row_count))
+
+
+def test_the_help_lists_the_keys_the_sequences_and_the_disabled_rows() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    (seen,) = asyncio.run(_pressed(app, _help_text, "question_mark"))
+    # Assert
+    for row in ("Space f m/b/t/d", "z a", "Space Space", "Search", "Run pipeline", "Quit", "Previous tab", "^o"):
+        assert row in seen
+
+
+def _menu_text(app: InboxApp) -> str:
+    console = Console(width=300, file=io.StringIO())
+    console.print(app.screen_stack[0].query_one(WhichKey).content)
+    return console.file.getvalue()  # type: ignore[attr-defined]
+
+
+def test_the_menu_shows_the_keys_after_a_real_space_press() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    closed, opened = asyncio.run(_pressed(app, _menu_text, "j", "space"))
+    # Assert
+    assert not closed.strip()
+    assert all(text in opened for text in ("Approve", "Search", "Quit", "Command palette", "Filters"))
+
+
+async def _history_size(app: InboxApp, keys: tuple[str, ...]) -> tuple[int, int, int, int]:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        for _round in range(30):
+            await pilot.press("2", "1")
+        await _settle(app, pilot)
+        size = len(app.history)
+        await pilot.press(*keys)
+        await _settle(app, pilot)
+        return size, app.at, _panel(app), len(app.history)
+
+
+def test_history_keeps_the_last_fifty_views() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    size, at, _panel_number, _length = asyncio.run(_history_size(app, ()))
+    # Assert
+    assert (size, at) == (50, 49)
+
+
+@pytest.mark.parametrize("forward", ["ctrl+i", "ctrl+n"])
+def test_history_goes_forward_with_ctrl_i_and_ctrl_n(forward: str) -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, lambda app: (app.at, _panel(app)), "3", "ctrl+o", forward))
+    # Assert
+    assert seen == [(1, 3), (0, 2), (1, 3)]
+
+
+def test_history_does_not_move_while_typing_a_search() -> None:
+    # Arrange
+    app = _app(lambda notify: PILOT_ROWS)
+    # Act
+    seen = asyncio.run(_pressed(app, lambda app: (app.at, app.typing, _panel(app)), "3", "slash", "ctrl+o"))
+    # Assert
+    assert seen == [(1, False, 3), (1, True, 2), (1, True, 2)]
+
+
+async def _jump_then_key(app: InboxApp, target: str, key: str) -> None:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        app.jump(target)
+        # The key is queued before the cursor's highlight is handled, unlike pilot.press.
+        app.post_message(events.Key(key, key))
+        await _settle(app, pilot)
+
+
+@respx.mock
+def test_a_key_queued_right_after_a_jump_acts_on_the_pull_request_jumped_to() -> None:
+    # Arrange
+    approvals = _history_mocks(3)
+    app = _app(lambda notify: [replace(ROWS[0], id=number) for number in (1, 2, 3)])
+    # Act
+    asyncio.run(_jump_then_key(app, "acme/widgets#3", "a"))
+    # Assert
+    assert [route.called for route in approvals] == [False, False, True]
+
+
+@respx.mock
+def test_a_jump_to_a_pull_request_a_refresh_removed_refuses_a_review_and_says_so() -> None:
+    # Arrange
+    approvals = _history_mocks(1)
+    app = _app(lambda notify: [replace(ROWS[0], id=number) for number in (1, 2, 3)])
+    notes = _notes(app)
+    # Act
+    asyncio.run(_jump_then_key(app, "acme/widgets#9", "a"))
+    # Assert
+    assert not any(route.called for route in approvals)
+    assert notes == ["#9 is no longer in the list.", MOVED]
+
+
+def _comments_after(release: threading.Event) -> Callable[[httpx.Request], httpx.Response]:
+    def comments(request: httpx.Request) -> httpx.Response:
+        release.wait(5)
+        return page([{"id": 1, "content": {"raw": "Mine"}, "user": {"uuid": ME, "display_name": "Me"}}])
+
+    return comments
+
+
+async def _menu_across_a_load(app: InboxApp, release: threading.Event) -> tuple[str, str]:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await pilot.press("]", "3", "space")
+        before = _menu_text(app)
+        release.set()
+        await _until(app, pilot, lambda: app.query_one("#threads", DataTable).row_count == 1)
+        await _settle(app, pilot)
+        return before, _menu_text(app)
+
+
+@respx.mock
+def test_the_menu_lists_edit_when_a_tab_load_puts_my_comment_under_the_cursor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Arrange
+    monkeypatch.setattr(preview, "PREVIEW_DELAY", 0)
+    prs = f"{REPOS}/widgets/pullrequests/1"
+    release = threading.Event()
+    respx.get(prs).mock(return_value=httpx.Response(200, json={"id": 1, "source": {"branch": {"name": "add"}}}))
+    respx.get(f"{prs}/mergeability/checks").mock(return_value=page([]))
+    respx.get(f"{REPOS}/widgets/pipelines").mock(return_value=page([]))
+    respx.get(f"{prs}/tasks").mock(return_value=page([]))
+    respx.get(f"{prs}/comments").mock(side_effect=_comments_after(release))
+    app = _app(lambda notify: ROWS[:1])
+    # Act
+    before, after = asyncio.run(_menu_across_a_load(app, release))
+    # Assert
+    assert "Edit mine" not in before
+    assert "Edit mine" in after
