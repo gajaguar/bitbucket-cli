@@ -277,7 +277,12 @@ languages.
   list changed; move the cursor to pick a pull request." until the cursor moves
   or Enter is pressed. After an approval, a request or a withdrawal, the cached
   Summary is dropped and reloads when the Summary tab is shown. After a merge
-  the inbox reloads once.
+  the inbox reloads once. Keys that arrive in one batch, as a paste or in a busy
+  app, act as when typed one by one (1.11.1): `/` starts the search when it is
+  captured, so the next keys type into it; Enter enters full screen on the row
+  under the cursor at key time; a filter toggle or a refresh that moves the
+  cursor makes the review keys refuse until the cursor moves or Enter is
+  pressed; a second Enter or Esc on a prompt does nothing.
 - **Replaced.** `PullRequestScreen`, `ThreadsScreen` and `TasksScreen` are gone:
   their content is now the tabs of panel `[3]`, and the editor base they shared
   moved with them. `StepsScreen`, `LogScreen` and `MergeScreen` stay as pushed

@@ -2,6 +2,10 @@
 
 ## 2026-12-17
 
+* **Change**: [`tui-roadmap.md`](tui-roadmap.md) records that keys arriving in
+  one batch behave as when typed one by one (`1.11.1`), in the safety
+  decisions of phase 7.
+
 * **Change**: [`tui-roadmap.md`](tui-roadmap.md) marks phase 8 delivered in
   `1.11.0` and records its decisions: the which-key menu, dimmed and absent
   keys, help, the palette and its lack of review commands, the history, and
