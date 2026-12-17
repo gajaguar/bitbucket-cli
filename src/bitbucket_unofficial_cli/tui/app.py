@@ -18,6 +18,7 @@ from rich.text import Text
 from textual import events
 from textual import on
 from textual import work
+from textual.actions import SkipAction
 from textual.app import App
 from textual.app import SystemCommand
 from textual.binding import Binding
@@ -99,6 +100,13 @@ def _panel_of(focused: Widget | None) -> int:
 
 def _status(segments: list[str]) -> str:
     return " │ ".join(segment for segment in segments if segment)
+
+
+class InboxTable(DataTable[str]):
+    # Enter falls through to ReviewArea's full screen, which pins the row now; RowSelected would land after later keys.
+    @override
+    def action_select_cursor(self) -> None:
+        raise SkipAction
 
 
 class InboxApp(App[None]):
@@ -183,7 +191,7 @@ class InboxApp(App[None]):
                 with Vertical(classes="panel", id="panel-2") as inbox:
                     inbox.border_title = Text(_("[2] Pull requests · For you"))
                     yield Static(filter_line(self.filters), id="filters")
-                    yield DataTable(id="inbox", cursor_type="row", zebra_stripes=True)
+                    yield InboxTable(id="inbox", cursor_type="row", zebra_stripes=True)
                 yield PreviewPanel(self.workspace, self.account)
         yield WhichKey(id="whichkey")
         with Horizontal(id="statusline"):
@@ -331,6 +339,9 @@ class InboxApp(App[None]):
             self._toggle_filter(FILTER_KEYS[event.key])
         elif sequence == "z a":
             self._fold()
+        # Here, not in its binding, so that the keys queued behind `/` type too.
+        elif sequence == "slash":
+            self.action_search()
         elif event.key == "escape" and self.filters.text:
             self._search("")
         else:
@@ -340,11 +351,14 @@ class InboxApp(App[None]):
     # A menu key is not captured, so the bindings run it with the same checks as without the menu.
     def _menu_key(self, key: str) -> bool:
         base = self.screen_stack[0]
+        listed = {entry.key for entry in entries(base)}
         if key == "space":
             self.action_command_palette()
         elif key == "f" and not base.has_class(FULLSCREEN):
             self.prefix = "space f"
-        elif key in {entry.key for entry in entries(base)}:
+        elif key == "slash" and key in listed:
+            self.action_search()
+        elif key in listed:
             return False
         return True
 
@@ -366,7 +380,7 @@ class InboxApp(App[None]):
     def _toggle_filter(self, name: str) -> None:
         changes: dict[str, Any] = {name: not getattr(self.filters, name)}
         self.filters = replace(self.filters, **changes)
-        self.show_rows()
+        self._refill()
 
     def _fold(self) -> None:
         key = self._cursor_key()
@@ -536,14 +550,20 @@ class InboxApp(App[None]):
         repositories = base.query_one("#repos", OptionList)
         repositories.clear_options()
         repositories.add_options(dict.fromkeys(row.repository for row in rows))
-        preview = base.query_one(PreviewPanel)
-        shown = preview.key
-        preview.invalidate()
+        base.query_one(PreviewPanel).invalidate()
         recorded = self.seen, list(self.history), self.at
-        self.show_rows()
-        if shown is not None and shown not in self.keys:
-            preview.moved, preview.landed = True, self._cursor_key()
+        if self._refill():
             self.seen, self.history, self.at = recorded
+
+    # The shown row, or the cursor row whose highlight is still queued, can drop out; the cursor then lands elsewhere.
+    def _refill(self) -> bool:
+        preview = self.screen_stack[0].query_one(PreviewPanel)
+        picked = {key for key in (preview.key, self._cursor_key()) if key and not key.startswith(HEADER)}
+        self.show_rows()
+        if picked <= set(self.keys):
+            return False
+        preview.moved, preview.landed = True, self._cursor_key()
+        return True
 
     # The SDK client is synchronous, so every Bitbucket call runs in a worker thread.
     @work(thread=True, exclusive=True)
