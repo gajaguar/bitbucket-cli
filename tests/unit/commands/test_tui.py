@@ -1130,3 +1130,58 @@ def test_the_threads_and_tasks_tabs_act_on_their_own_rows_and_never_on_the_searc
     assert json.loads(tasks.calls.last.request.content) == {"content": {"raw": "todo"}}
     assert (reopened.called, unapproved.called) == (True, False)
     assert notes == ["Thread added.", "Reply added.", "Thread reopened.", "Task added."]
+
+
+async def _palette(app: InboxApp, pilot: Pilot[None], query: str) -> None:
+    await pilot.press("ctrl+p", *query)
+    await _until(app, pilot, lambda: app.screen.query_one("CommandList").option_count > 0)
+    await pilot.press("enter")
+    await _settle(app, pilot)
+
+
+async def _jump_and_approve(app: InboxApp) -> tuple[bool, str | None, int, int, int]:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await pilot.press("enter")
+        await _settle(app, pilot)
+        await _palette(app, pilot, "#3")
+        base = app.screen_stack[0]
+        state = (base.has_class(FULLSCREEN), _cursor(app), _panel(app), len(app.screen_stack), len(app.history))
+        await pilot.press("a")
+        await _settle(app, pilot)
+        return state
+
+
+@respx.mock
+def test_the_palette_jumps_to_a_pull_request_by_number_and_a_approves_it() -> None:
+    # Arrange
+    approvals = _history_mocks(3)
+    app = _app(lambda notify: [replace(ROWS[0], id=number) for number in (1, 2, 3)])
+    # Act
+    state = asyncio.run(_jump_and_approve(app))
+    # Assert
+    assert state == (False, "acme/widgets#3", 2, 1, 3)
+    assert [route.called for route in approvals] == [False, False, True]
+
+
+async def _command_titles(app: InboxApp, *keys: str) -> list[str]:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await pilot.press(*keys)
+        await _settle(app, pilot)
+        return sorted(command.title for command in app.get_system_commands(app.screen_stack[0]))
+
+
+def test_the_palette_lists_the_system_commands_and_no_review_command() -> None:
+    # Arrange
+    refreshing = InboxApp(
+        lambda notify: ROWS, TuiSettings(refresh_interval=0, refresh_key=True), _workspace(), lambda: ME
+    )
+    # Act
+    plain = asyncio.run(_command_titles(_app(lambda notify: ROWS)))
+    full = asyncio.run(_command_titles(refreshing, "enter"))
+    # Assert
+    shared = ["Keys", "Quit", "Run pipeline", "Screenshot", "Theme"]
+    filters = [f"Filter: {name}" for name in ("builds✓", "my-review", "no-drafts", "tasks")]
+    assert plain == sorted([*shared, *filters])
+    assert full == sorted([*shared, "Refresh"])

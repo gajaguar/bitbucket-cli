@@ -4,6 +4,7 @@ from dataclasses import fields
 from dataclasses import replace
 from datetime import UTC
 from datetime import datetime
+from functools import partial
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import ClassVar
@@ -18,6 +19,7 @@ from textual import events
 from textual import on
 from textual import work
 from textual.app import App
+from textual.app import SystemCommand
 from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.containers import Vertical
@@ -37,12 +39,15 @@ from bitbucket_unofficial_cli.tui.i18n import _
 from bitbucket_unofficial_cli.tui.keys import HelpScreen
 from bitbucket_unofficial_cli.tui.keys import WhichKey
 from bitbucket_unofficial_cli.tui.keys import entries
+from bitbucket_unofficial_cli.tui.palette import PullRequests
+from bitbucket_unofficial_cli.tui.palette import Repositories
 from bitbucket_unofficial_cli.tui.pipelines import RepositoriesScreen
 from bitbucket_unofficial_cli.tui.preview import FULLSCREEN
 from bitbucket_unofficial_cli.tui.preview import PreviewPanel
 from bitbucket_unofficial_cli.tui.preview import ReviewArea
 from bitbucket_unofficial_cli.tui.sections import COLUMNS
 from bitbucket_unofficial_cli.tui.sections import FILTER_KEYS
+from bitbucket_unofficial_cli.tui.sections import FILTER_LABELS
 from bitbucket_unofficial_cli.tui.sections import FOLDED
 from bitbucket_unofficial_cli.tui.sections import HEADER
 from bitbucket_unofficial_cli.tui.sections import HINTS
@@ -55,9 +60,11 @@ from bitbucket_unofficial_cli.tui.sections import row_key
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from collections.abc import Iterable
 
     from bitbucket.workspace import WorkspaceClient
     from textual.app import ComposeResult
+    from textual.screen import Screen
     from textual.widget import Widget
 
     from bitbucket_unofficial_cli.config.settings import TuiSettings
@@ -135,6 +142,7 @@ class InboxApp(App[None]):
         Binding("tab", "cycle_panel(1)", _("Next panel"), show=False, priority=True),
         Binding("shift+tab", "cycle_panel(-1)", _("Previous panel"), show=False, priority=True),
     ]
+    COMMANDS: ClassVar = App.COMMANDS | {PullRequests, Repositories}
 
     def __init__(
         self,
@@ -256,6 +264,23 @@ class InboxApp(App[None]):
     def action_refresh(self) -> None:
         self.load()
 
+    @override
+    def get_system_commands(self, screen: Screen[Any]) -> Iterable[SystemCommand]:
+        # Textual's Keys is its own help panel, and Maximize would pin a widget over the layout.
+        yield from (c for c in super().get_system_commands(screen) if c.title not in {"Keys", "Maximize", "Minimize"})
+        yield SystemCommand(_("Keys"), _("Show every key and what it does"), self.action_help)
+        yield SystemCommand(_("Run pipeline"), _("Pick a repository and run a pipeline"), self.action_pipelines)
+        if self.settings.refresh_key:
+            yield SystemCommand(_("Refresh"), _("Load the pull requests again"), self.load)
+        # `/` and `Space f` are off in full screen, where the list is hidden.
+        if not self.screen_stack[0].has_class(FULLSCREEN):
+            for name, label in FILTER_LABELS.items():
+                yield SystemCommand(
+                    _("Filter: {name}").format(name=label),
+                    _("Toggle the {name} filter").format(name=label),
+                    partial(self._toggle_filter, name),
+                )
+
     def action_pipelines(self) -> None:
         self.push_screen(RepositoriesScreen(self.workspace))
 
@@ -360,6 +385,38 @@ class InboxApp(App[None]):
             key = self._cursor_key()
             base.query_one(PreviewPanel).show(next((row for row in self.rows if row_key(row) == key), None))
         self._show_status()
+
+    # The palette leaves a pushed screen behind, so these two run as methods, not as actions.
+    def jump(self, key: str) -> None:
+        base = self.screen_stack[0]
+        preview = base.query_one(PreviewPanel)
+        self._to_list()
+        preview.moved = False
+        found = self._reveal(key)
+        # The sync: the preview shows the row under the cursor before a key targets it.
+        self._show_preview()
+        if not found:
+            preview.moved, preview.landed = True, self._cursor_key()
+            self.notify(GONE.format(id=key.rpartition("#")[2]), severity="warning")
+        self.settling = False
+        if found:
+            self._remember(jump=True)
+        self._show_status()
+
+    def filter_repository(self, slug: str) -> None:
+        self._to_list()
+        self._search(slug, self._cursor_key())
+        self.settling = False
+        self._remember(jump=True)
+        self._show_status()
+
+    # Settling holds the views the move passes through back, so that the jump is one history entry.
+    def _to_list(self) -> None:
+        base = self.screen_stack[0]
+        self.settling, self.typing = True, False
+        base.remove_class(FULLSCREEN)
+        base.set_focus(base.query_one("#inbox", DataTable))
+        self.refresh_bindings()
 
     def _view(self) -> View | None:
         base = self.screen_stack[0]
@@ -468,7 +525,7 @@ class InboxApp(App[None]):
         base.query_one("#filters", Static).update(filter_line(self.filters))
         self._show_preview()
 
-    def loaded(self, rows: list[InboxRow]) -> None:
+    def _loaded(self, rows: list[InboxRow]) -> None:
         self.rows = rows
         base = self.screen_stack[0]
         repositories = base.query_one("#repos", OptionList)
@@ -498,7 +555,7 @@ class InboxApp(App[None]):
         except BitbucketError as error:
             self.notify(describe(error), severity="error", timeout=30)
         else:
-            self.call_from_thread(self.loaded, rows)
+            self.call_from_thread(self._loaded, rows)
 
 
 __all__ = [
