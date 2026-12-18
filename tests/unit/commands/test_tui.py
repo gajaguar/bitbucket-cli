@@ -27,6 +27,7 @@ from textual.widgets import DataTable
 from textual.widgets import Log
 from textual.widgets import OptionList
 from textual.widgets import Static
+from textual.widgets.data_table import RowKey
 
 from bitbucket_unofficial_cli.config.settings import TuiSettings
 from bitbucket_unofficial_cli.runtime.exit_codes import ExitCode
@@ -1874,4 +1875,54 @@ def test_a_focus_change_landing_after_a_prefix_does_not_clear_it() -> None:
     seen = asyncio.run(_focus_after_a_prefix(app))
     # Assert
     assert seen == ("", 1)
+    assert writes == []
+
+
+async def _selected_after_a_move(app: InboxApp, stale: bool) -> tuple[bool, str]:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        inbox = app.query_one("#inbox", DataTable)
+        first = _cursor(app)
+        await pilot.press("j")
+        await _settle(app, pilot)
+        key = first if stale else _cursor(app)
+        inbox.post_message(DataTable.RowSelected(inbox, inbox.cursor_row, RowKey(key)))
+        await _settle(app, pilot)
+        return app.screen_stack[0].has_class(FULLSCREEN), app.query_one(PreviewPanel).key or ""
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    ("stale", "expected"),
+    [(True, (False, "acme/widgets#2")), (False, (True, "acme/widgets#2"))],
+    ids=["stale", "current"],
+)
+def test_a_selection_expands_only_the_row_under_the_cursor(stale: bool, expected: tuple[bool, str]) -> None:
+    # Arrange
+    writes = _writes()
+    app = _app(lambda notify: THREE)
+    # Act
+    seen = asyncio.run(_selected_after_a_move(app, stale))
+    # Assert
+    assert seen == expected
+    assert writes == []
+
+
+async def _click_the_row_under_the_cursor(app: InboxApp) -> tuple[bool, str]:
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await pilot.click("#inbox", offset=(2, 2))
+        await _settle(app, pilot)
+        return app.screen_stack[0].has_class(FULLSCREEN), app.query_one(PreviewPanel).key or ""
+
+
+@respx.mock
+def test_a_click_on_the_row_under_the_cursor_opens_it_in_full_screen() -> None:
+    # Arrange
+    writes = _writes()
+    app = _app(lambda notify: THREE)
+    # Act
+    seen = asyncio.run(_click_the_row_under_the_cursor(app))
+    # Assert
+    assert seen == (True, "acme/widgets#1")
     assert writes == []

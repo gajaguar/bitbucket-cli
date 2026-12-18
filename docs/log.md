@@ -2,6 +2,9 @@
 
 ## 2026-12-17
 
+* **Change**: [`tui-roadmap.md`](tui-roadmap.md) records that a click's
+  selection expands only the row still under the cursor (`1.11.4`).
+
 * **Change**: [`tui-roadmap.md`](tui-roadmap.md) records that keys arriving in
   one batch behave as when typed one by one (`1.11.1`), in the safety
   decisions of phase 7.
