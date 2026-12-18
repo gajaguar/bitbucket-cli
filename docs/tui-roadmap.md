@@ -282,7 +282,9 @@ languages.
   captured, so the next keys type into it; Enter enters full screen on the row
   under the cursor at key time; a filter toggle or a refresh that moves the
   cursor makes the review keys refuse until the cursor moves or Enter is
-  pressed; a second Enter or Esc on a prompt does nothing.
+  pressed; a second Enter or Esc on a prompt does nothing; the selection a
+  click on the row under the cursor posts expands only that row, and does
+  nothing if the cursor has moved since.
 - **Replaced.** `PullRequestScreen`, `ThreadsScreen` and `TasksScreen` are gone:
   their content is now the tabs of panel `[3]`, and the editor base they shared
   moved with them. `StepsScreen`, `LogScreen` and `MergeScreen` stay as pushed
