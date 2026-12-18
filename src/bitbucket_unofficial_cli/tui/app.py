@@ -311,7 +311,9 @@ class InboxApp(App[None]):
 
     @on(DataTable.RowSelected, "#inbox")
     def _expand(self, event: DataTable.RowSelected) -> None:
-        if not str(event.row_key.value).startswith(HEADER):
+        key = str(event.row_key.value)
+        # A click's selection lands after the keys queued behind it: only the row still under the cursor is expanded.
+        if not key.startswith(HEADER) and key == self._cursor_key():
             self._show_preview()
             self.screen_stack[0].query_one(PreviewPanel).enter_fullscreen()
 
