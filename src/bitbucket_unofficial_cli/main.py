@@ -79,7 +79,7 @@ def default_services() -> Services:
 
 
 def print_version(
-    value: bool,  # ruff: ignore[boolean-type-hint-positional-argument]  Typer passes the flag value positionally
+    value: bool,  # ruff: ignore[boolean-annotated-positional-parameter]  Typer passes the flag value positionally
 ) -> None:
     if value:
         typer.echo(f"bitbucket {__version__}")

@@ -74,7 +74,7 @@ lint.isort.force-single-line = true
 lint.isort.case-sensitive = true
 # Typer resolves command signatures at runtime, so their annotation imports must stay real imports.
 lint.per-file-ignores."src/bitbucket_unofficial_cli/commands/**/*.py" = ["typing-only-standard-library-import", "typing-only-third-party-import"]
-lint.per-file-ignores."tests/**/*.py" = ["ARG", "boolean-type-hint-positional-argument", "magic-value-comparison", "assert", "hardcoded-password-string", "hardcoded-password-func-arg", "hardcoded-password-default"]
+lint.per-file-ignores."tests/**/*.py" = ["ARG", "boolean-annotated-positional-parameter", "magic-value-comparison", "assert", "hardcoded-password-string", "hardcoded-password-argument", "hardcoded-password-parameter-default"]
 
 [tool.mypy]
 strict = true
