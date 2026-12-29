@@ -388,13 +388,13 @@ wheels = [
 
 [[package]]
 name = "ferrolint"
-version = "1.3.0"
+version = "1.3.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/34/a2/1bf303b1bc44e7edb9dcea0ed626d434e1ff2426cde93fb2cc043d4af46f/ferrolint-1.3.0.tar.gz", hash = "sha256:a97d6c89637c3dfd4c967556050504d184ac5f5d3dee63e5dc68946f1d628e0e", size = 623952, upload-time = "2026-11-20T23:46:33.944Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/86/a1/152efbafb76a52409ffdd22294ed3633b0b532bca698163b7a3112f57c8c/ferrolint-1.3.1.tar.gz", hash = "sha256:18479c829b9a1d77d5177b019adf0271d58b9d21516e208ba685f8b2b3e7b43b", size = 623965, upload-time = "2026-12-24T16:45:58.213Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/49/0c/f0f52eedec1eeaf84fe97f6cf78818cecd2dea2f0fb6f3eb2742ec64163d/ferrolint-1.3.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:96bb342e3a31512499fc01907265a78798215824f38bc1dd5e8b9fc9b85df136", size = 8883991, upload-time = "2026-11-20T23:46:26.139Z" },
-    { url = "https://files.pythonhosted.org/packages/6b/74/357e3e1acc1a1f81f16bd89d8dfbeaf33c272124c7fac6dc4b04268ab81e/ferrolint-1.3.0-py3-none-manylinux_2_17_aarch64.musllinux_1_2_aarch64.whl", hash = "sha256:b39b4f0a7f46b0285fea675e94eb684ad54c48efd16317b8e2b1ee4e2cd7d009", size = 8505128, upload-time = "2026-11-20T23:46:28.901Z" },
-    { url = "https://files.pythonhosted.org/packages/d8/64/18e6a2d743ecf58914714dcebc548132f4aa17e7d31f3ba2834a7475dd49/ferrolint-1.3.0-py3-none-manylinux_2_17_x86_64.musllinux_1_2_x86_64.whl", hash = "sha256:1103ddd8dc7f1b01dbcd3d8d663a5cc52c012de1ee1697d1d089f98d14d1ccae", size = 9940898, upload-time = "2026-11-20T23:46:31.6Z" },
+    { url = "https://files.pythonhosted.org/packages/3b/4d/113de229876499a3e3d1c50a56d13967fd8978b60966209678c26f94bef5/ferrolint-1.3.1-py3-none-macosx_11_0_arm64.whl", hash = "sha256:4a6be396ea69b75dcf505e13977d172fa1c915c6276f2d0f26eff5ec579ee77b", size = 8976489, upload-time = "2026-12-24T16:45:52.033Z" },
+    { url = "https://files.pythonhosted.org/packages/26/be/04a3c218533549bc757a481a5d2d77e42ad357a49b21773b1cd394693b7b/ferrolint-1.3.1-py3-none-manylinux_2_17_aarch64.musllinux_1_2_aarch64.whl", hash = "sha256:fe81c5e84d6097ebfa811a3535704b7a4a7e9e14efd757503431c942d9aa9004", size = 8581513, upload-time = "2026-12-24T16:45:54.155Z" },
+    { url = "https://files.pythonhosted.org/packages/3c/ce/65ab238a21d751fb260849eaf80bac7fcadaf8ff875f306a60024a864e02/ferrolint-1.3.1-py3-none-manylinux_2_17_x86_64.musllinux_1_2_x86_64.whl", hash = "sha256:29f3d0bca73418e602806fa78210d0f0e684149b27df5affdda8f8b50ccd4ae6", size = 9984180, upload-time = "2026-12-24T16:45:56.341Z" },
 ]
 
 [[package]]
